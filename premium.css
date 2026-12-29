@@ -1,0 +1,24 @@
+/* Yobih Movies — Premium + Admin (Yobih Developer) */
+.premium-wrap{max-width:760px;margin:0 auto;padding:16px}
+.premium-card{background:#071633;border:1px solid #16407e;border-radius:18px;padding:18px;margin:14px 0}
+.premium-card h2,.premium-card h3{margin:0 0 8px}
+.premium-card p{color:#a9bde0;line-height:1.55}
+.premium-form{display:grid;gap:10px;margin-top:12px}
+.premium-form input,.premium-form select,.premium-form textarea{background:#020817;color:#fff;border:1px solid #123a7a;border-radius:10px;padding:12px;width:100%;box-sizing:border-box;font-size:16px}
+.premium-form button,.premium-btn{background:#1e90ff;color:#fff;border:0;border-radius:10px;padding:12px 16px;font-weight:700;cursor:pointer}
+.premium-btn.gold{background:linear-gradient(120deg,#b8860b,#e8d44d);color:#201a00}
+.premium-btn.ghost{background:transparent;border:1px solid #1c3d73;color:#9fc7ff}
+.premium-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.pill{display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:800}
+.pill.gold{background:#e8d44d;color:#201a00}.pill.grey{background:#123a7a;color:#cfe6ff}
+.pill.green{background:#16a34a;color:#fff}.pill.red{background:#b91c1c;color:#fff}.pill.amber{background:#b45309;color:#fff}
+.till-box{background:#020817;border:1px dashed #35b6ff;border-radius:14px;padding:14px;margin:12px 0}
+.till-num{font-size:28px;font-weight:900;letter-spacing:.06em;color:#fff}
+.admin-table{width:100%;border-collapse:collapse;font-size:14px}
+.admin-table th,.admin-table td{text-align:left;padding:8px;border-bottom:1px solid #123a7a;vertical-align:top}
+.admin-table th{color:#9fc7ff}
+.table-scroll{overflow-x:auto}
+.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.stat{background:#020817;border:1px solid #123a7a;border-radius:14px;padding:14px;text-align:center}
+.stat b{font-size:26px;display:block;color:#fff}
+.err{color:#f87171}.ok{color:#4ade80}
