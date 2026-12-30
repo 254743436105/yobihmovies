@@ -1,6 +1,6 @@
 /* Yobih Movies service worker — app shell cache only.
    Never caches API responses (they carry the user's key) or media. */
-const CACHE = "yobih-movies-v38";
+const CACHE = "yobih-movies-v39";
 const POSTERS = "yobih-posters-v1";
 const SHELL = [
   "./",
@@ -11,7 +11,8 @@ const SHELL = [
   "./premium.css",
   "./manifest.webmanifest",
   "./icon-192.png",
-  "./icon-512.png"
+  "./icon-512.png",
+  "./icon-maskable-512.png"
 ];
 
 self.addEventListener("install", (event) => {

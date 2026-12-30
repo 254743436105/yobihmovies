@@ -336,3 +336,6 @@ main{max-width:1180px}
 @media(max-width:700px){
  .download-app-pill{flex:1 1 100%;order:3;padding:9px 12px;font-size:14px}
 }
+
+/* Dev photo logo */
+.logo{overflow:hidden;border-radius:13px}.logo img{width:100%;height:100%;object-fit:cover;display:block;border-radius:inherit}
