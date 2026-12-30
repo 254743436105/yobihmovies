@@ -991,6 +991,64 @@ function matchDateTime(m) {
 }
 let sportsLiveTimer = null;
 function stopSportsLiveRefresh() { if (sportsLiveTimer) { clearInterval(sportsLiveTimer); sportsLiveTimer = null; } }
+/* Match identity/status: providers disagree on names ("Man Utd" vs
+   "Manchester United", "Nott'm Forest" vs "Nottingham Forest") and ESPN
+   pre-match rows already carry 0-0 scores. Normalise aliases for dedupe
+   and never label a not-started fixture "Full time". */
+const SP_TEAM_ALIASES = {
+  manutd: "manchesterunited", manunited: "manchesterunited",
+  nottmforest: "nottinghamforest", nottforest: "nottinghamforest",
+  forest: "nottinghamforest", spurs: "tottenhamhotspur",
+  tottenham: "tottenhamhotspur", wolves: "wolverhamptonwanderers",
+  brighton: "brightonandhovealbion", brightonhovealbion: "brightonandhovealbion",
+  westham: "westhamunited", newcastle: "newcastleunited",
+  leeds: "leedsunited", sheffieldutd: "sheffieldunited",
+  sheffieldunitedfc: "sheffieldunited", inter: "internazionale",
+  intermilan: "internazionale", psg: "parissaintgermain",
+  paris: "parissaintgermain", atleti: "atleticomadrid",
+  athleticclub: "athleticbilbao", bayern: "bayernmunich",
+  dortmund: "borussiadortmund", bvb: "borussiadortmund"
+};
+function spNormTeam(name) {
+  let n = String(name || "").toLowerCase().normalize("NFD")
+    .replace(/[̀-ͯ]/g, "").replace(/&/g, "and")
+    .replace(/[^a-z0-9]/g, "")
+    .replace(/(footballclub|fc|cf|afc|sc|ac)$/, "");
+  return SP_TEAM_ALIASES[n] || n;
+}
+function spMatchKey(m) {
+  return [spNormTeam(m.homeTeam || m.home || m.strHomeTeam),
+    spNormTeam(m.awayTeam || m.away || m.strAwayTeam)].join("|");
+}
+function spMatchState(m) {
+  const st = String(m.state || "").toLowerCase();
+  const status = String(m.status || m.strStatus || "").toLowerCase();
+  if (st === "in" || /live|inplay|in_play|playing|1h|2h|half|extra|penalt/.test(status) &&
+      !/notstart|scheduled|finished|full|post/.test(status)) return "live";
+  if (st === "post" || /finished|full.?time|^ft$|post|ended|complete/.test(status)) return "finished";
+  if (st === "pre" || /notstart|not started|scheduled|upcoming|pre/.test(status)) return "pre";
+  const dt = matchDateTime(m);
+  if (dt && dt.getTime() > Date.now()) return "pre";
+  if (dt && dt.getTime() < Date.now() - 3 * 36e5) return "finished";
+  return "unknown";
+}
+function spDedupeMatches(rows) {
+  const byKey = new Map();
+  (rows || []).forEach(m => {
+    if (!m || !(m.homeTeam || m.home || m.strHomeTeam) ||
+        !(m.awayTeam || m.away || m.strAwayTeam)) return;
+    const dt = matchDateTime(m);
+    const key = spMatchKey(m) + "|" + (dt ? new Intl.DateTimeFormat("en-CA",
+      { timeZone: KE_TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(dt) : "");
+    const prev = byKey.get(key);
+    if (!prev) { byKey.set(key, m); return; }
+    /* Keep the richer record: live/finished over pre, badges/scorers win. */
+    const rank = x => (spMatchState(x) === "live" ? 3 : spMatchState(x) === "finished" ? 2 : 1) +
+      (x.homeBadge ? .2 : 0) + (x.scorers && x.scorers.length ? .2 : 0);
+    if (rank(m) > rank(prev)) byKey.set(key, Object.assign({}, prev, m));
+  });
+  return [...byKey.values()];
+}
 function spMatchCard(m, live) {
   const home = m.homeTeam || m.home || m.strHomeTeam || "Home";
   const away = m.awayTeam || m.away || m.strAwayTeam || "Away";
@@ -1003,10 +1061,11 @@ function spMatchCard(m, live) {
   const minute = m.progress || m.minute || m.elapsed || (live ? m.status : "") || "";
   const badge = (u, name) => u ? `<img class="sp-team-badge" src="${esc(u)}" alt="" loading="lazy" decoding="async">`
     : `<span class="sp-team-badge sp-initials">${esc(String(name).slice(0,2).toUpperCase())}</span>`;
-  const centre = live
+  const state = live ? "live" : spMatchState(m);
+  const centre = state === "live"
     ? `<div class="sp-score">${esc(hasScore ? hs : "-")}<span>:</span>${esc(hasScore ? as : "-")}</div>
        <div class="sp-live-badge"><i></i>${esc(minute || "LIVE")}</div>`
-    : hasScore
+    : state === "finished" && hasScore
       ? `<div class="sp-score">${esc(hs)}<span>:</span>${esc(as)}</div><div class="sp-when">Full time</div>`
       : `<div class="sp-vs">VS</div>${when ? `<div class="sp-when">${esc(when)}</div>` : ""}`;
   return `<div class="sp-match${live ? " is-live" : ""}">
@@ -1110,7 +1169,10 @@ function renderSportsResult(holder, view, data) {
     return;
   }
   if (view.id === "fixtures") {
-    const rows = sportsList(data, "events").length ? sportsList(data, "events") : sportsList(data, "fixtures");
+    const rawRows = sportsList(data, "events").length ? sportsList(data, "events") : sportsList(data, "fixtures");
+    const rows = spDedupeMatches(rawRows)
+      .filter(m => spMatchState(m) !== "finished")
+      .sort((a, b) => (matchDateTime(a) || 0) - (matchDateTime(b) || 0));
     if (!rows.length) { holder.innerHTML = `<p class="notice">No upcoming fixtures listed for this league right now.</p>`; return; }
     const groups = {};
     rows.forEach(m => { const dt = matchDateTime(m);
@@ -1189,11 +1251,7 @@ function spKickoffLabel(iso, date, time) {
   if (d) return keDateTimeLabel(d);
   return [date, time].filter(Boolean).join(" ");
 }
-function spNormKey(m) {
-  const norm = x => String(x || "").toLowerCase().replace(/[^a-z0-9]/g, "")
-    .replace(/fc$|cf$|sc$/, "");
-  return [norm(m.homeTeam || m.home), norm(m.awayTeam || m.away)].sort().join("|");
-}
+function spNormKey(m) { return spMatchKey(m); }
 async function spEspnDay(offset) {
   const ymd = keYmd(offset).replace(/-/g, "");
   const res = await fetch("https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=" + ymd + "&limit=1000",
@@ -1266,8 +1324,11 @@ async function loadSportsLiveMerged() {
       if (!isNaN(ko) && !m.kickoff) m.kickoff = _dt.toISOString();
       const isPre = m._espn ? m.state === "pre"
         : /notstart|scheduled|upcoming/i.test(String(m.status || m.state || ""));
-      if (isPre && !isNaN(ko) && ko > now - 36e5 && ko < now + 36 * 36e5 &&
-          !upcomingByKey.has(key)) upcomingByKey.set(key, m);
+      if (isPre && !isNaN(ko) && ko > now - 36e5 && ko < now + 36 * 36e5) {
+        const prev = upcomingByKey.get(key);
+        if (!prev || m._espn || (m.homeBadge && !prev.homeBadge))
+          upcomingByKey.set(key, Object.assign({}, prev || {}, m));
+      }
     }
   });
   const live = [...liveByKey.values()].sort((a, b) =>
@@ -1372,7 +1433,8 @@ async function openTeamView(team, back) {
     get("Team Last Matches", "/api/sports/team/last")]);
   stop();
   const players = sportsList(playersData, "players");
-  const next = sportsList(nextData, "events"), last = sportsList(lastData, "events");
+  const next = spDedupeMatches(sportsList(nextData, "events")).filter(m => spMatchState(m) !== "finished"),
+    last = spDedupeMatches(sportsList(lastData, "events"));
   body.innerHTML =
     (next.length ? `<h3 class="sp-section">📅 Next matches</h3><div class="sp-list">${next.slice(0,5).map(m => spMatchCard(m,false)).join("")}</div>` : "") +
     (last.length ? `<h3 class="sp-section">🏁 Recent results</h3><div class="sp-list">${last.slice(0,5).map(m => spMatchCard(m,false)).join("")}</div>` : "") +
@@ -1413,7 +1475,7 @@ async function searchSports(q) {
     stop();
     const back = () => searchSports(q);
     if (sportsKind === "events") {
-      const rows = sportsList(data, "events");
+      const rows = spDedupeMatches(sportsList(data, "events"));
       out.innerHTML = rows.length
         ? `<h3 class="sp-section">⚽ Matches for “${esc(q)}”</h3><div class="sp-list">${rows.map(m =>
             `<div class="sp-match-wrap">${spMatchCard(m, /live|half/i.test(m.status || ""))}
@@ -2509,7 +2571,7 @@ const LIVE_CHANNELS = [
   { name: "K24 TV", country: "Kenya", channelId: "UCt3SE-Mvs3WwP7UW-PiFdqQ", aliases: ["k24"] },
   { name: "KTN News", country: "Kenya", channelId: "UCKVsdeoHExltrWMuK0hOWmg", aliases: ["ktn"] },
   { name: "NTV Kenya", country: "Kenya", channelId: "UCqBJ47FjJcl61fmSbcadAVg", aliases: ["ntv"] },
-  { name: "TV47 Kenya", country: "Kenya", channelId: "UC_zA9UIWE1fB-jfFk_DBSYw", aliases: ["tv47"], embedUrl: "https://wowstrm.xyz/embed/tv47" },
+  { name: "TV47 Kenya", country: "Kenya", channelId: "UC_zA9UIWE1fB-jfFk_DBSYw", aliases: ["tv47"], embedUrl: "https://wowstrm.xyz/embed/tv47", officialUrl: "https://www.tv47.digital/live-tv" },
   { name: "Citizen TV", country: "Kenya · members-only live", channelId: "UChBQgieUidXV1CmDxSdRm3g", aliases: ["citizen"], members: true },
   { name: "Inooro TV", country: "Kenya · members-only live", channelId: "UCZlNMLTVNxzwB0axilK-rDw", aliases: ["inooro"], members: true },
   { name: "DW News", country: "Germany · English", channelId: "UCknLrEdhRCp1aegoMqRaCZg", aliases: ["dw"] },
@@ -2532,7 +2594,6 @@ async function resolveLiveId(ch, force) {
     const vidOf = it => it.videoId || (typeof it.id === "string" ? it.id : "");
     // Live now: official channel + no finished duration (title may lack "LIVE").
     let hit = items.find(it => vidOf(it) && official(it) && !String(it.duration || "").trim());
-    if (!hit) hit = items.find(it => vidOf(it) && official(it) && /live/i.test(it.title || ""));
     if (!hit && ch.embedUrl) return "";
     return hit ? vidOf(hit) : "";
   })();
@@ -2544,20 +2605,43 @@ async function playLiveChannel(ch, btn, force) {
   const slot = $("#liveTvSlot"); if (!slot) return;
   document.querySelectorAll("audio,video").forEach(a => { try { a.pause(); } catch(e){} });
   document.querySelectorAll(".liveChannelBtn").forEach(b => b.classList.toggle("active", b === btn));
-  const official = `https://www.youtube.com/channel/${esc(ch.channelId)}/live`;
-  const render = src => {
+  const official = ch.officialUrl || `https://www.youtube.com/channel/${ch.channelId}/live`;
+  const render = (src, mode) => {
     slot.innerHTML = `<p class="muted songStatus">🔴 LIVE — ${esc(ch.name)} · plays inside Yobih Movies</p>
-    <iframe class="classic-embed trailer-embed" src="${src}"
+    <div class="live-player-wrap">
+    <iframe class="classic-embed trailer-embed" src="${esc(src)}"
       title="${esc(ch.name)} live" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen fetchpriority="high"></iframe>
+    ${mode === "official-embed" ? `<button class="btn liveTapPlay" type="button">▶ Tap to play ${esc(ch.name)}</button>` : ""}
+    </div>
+    ${mode === "official-embed" ? `<p class="muted">If the player stays dark, tap play above — or switch to the official YouTube live below.</p>` : ""}
     ${ch.members ? `<p class="muted">${esc(ch.name)} live is members-only on YouTube (KES 350/month). If it does not play here, join on their official channel.</p>` : ""}
     <p><button class="btn liveReload" type="button">↻ Reload live</button>
-    <a class="btn" href="${official}" target="_blank" rel="noopener">Official live page ↗</a></p>`;
+    ${ch.embedUrl && mode !== "youtube" ? `<button class="btn liveYoutube" type="button">▶ Official YouTube live</button>` : ""}
+    ${ch.embedUrl && mode === "youtube" ? `<button class="btn liveOfficialEmbed" type="button">▶ Official ${esc(ch.name)} player</button>` : ""}
+    <a class="btn" href="${esc(official)}" target="_blank" rel="noopener">Official live page ↗</a></p>`;
     const rb = slot.querySelector(".liveReload");
     if (rb) rb.onclick = () => playLiveChannel(ch, btn, true);
+    const tap = slot.querySelector(".liveTapPlay");
+    if (tap) tap.onclick = () => {
+      const f = slot.querySelector("iframe");
+      if (f) f.src = ch.embedUrl + (ch.embedUrl.includes("?") ? "&" : "?") + "autoplay=1&muted=1";
+      tap.remove();
+    };
+    const yt = slot.querySelector(".liveYoutube");
+    if (yt) yt.onclick = async () => {
+      yt.disabled = true; yt.textContent = "⏳ Starting YouTube live…";
+      let vid = "";
+      try { vid = await resolveLiveId(ch, true); } catch(e) {}
+      render(vid
+        ? `https://www.youtube-nocookie.com/embed/${vid}?autoplay=1&playsinline=1&rel=0`
+        : `https://www.youtube-nocookie.com/embed/live_stream?channel=${ch.channelId}&autoplay=1&playsinline=1&rel=0`, "youtube");
+    };
+    const oe = slot.querySelector(".liveOfficialEmbed");
+    if (oe) oe.onclick = () => render(ch.embedUrl, "official-embed");
   };
   slot.innerHTML = `<p class="muted songStatus">🔴 LIVE — ${esc(ch.name)} · starting…</p>`;
   slot.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  if (ch.embedUrl) { render(ch.embedUrl); return; }
+  if (ch.embedUrl) { render(ch.embedUrl, "official-embed"); return; }
   let vid = "";
   try { vid = await Promise.race([resolveLiveId(ch, force), new Promise(r => setTimeout(() => r(""), 6000))]); } catch(e) {}
   if (!document.body.contains(slot)) return;
@@ -2638,7 +2722,27 @@ function renderTvTab(t) {
       if (currentTab !== "tv") return;
       const items = (data && (data.items || data.results || data.data)) || [];
       const vidOf = it => it.videoId || (typeof it.id === "string" ? it.id : "");
-      const live = items.filter(it => vidOf(it) && (!String(it.duration || "").trim() || /live/i.test(it.title || ""))).slice(0, 12);
+      const normQ = x => String(x || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      const qn = normQ(q);
+      const saved = LIVE_CHANNELS.filter(c => normQ(c.name).includes(qn) ||
+        c.aliases.some(a => normQ(a) === qn || qn.includes(normQ(a))));
+      const officialMatch = it => {
+        const chan = normQ(it.channelTitle || it.channel || it.author || it.uploader);
+        if (!chan) return false;
+        if (saved.some(c => c.aliases.some(a => chan.includes(normQ(a))))) return true;
+        return chan.includes(qn) || qn.includes(chan);
+      };
+      const seenChan = new Set();
+      const live = items.filter(it => {
+        if (!vidOf(it) || !officialMatch(it)) return false;
+        /* Live now only: no finished duration. A duration + "LIVE" title
+           is an ended stream/VOD — the main source of irrelevant results. */
+        if (String(it.duration || "").trim()) return false;
+        const chan = normQ(it.channelTitle || it.channel || "");
+        if (seenChan.has(chan)) return false;
+        seenChan.add(chan);
+        return true;
+      }).slice(0, 8);
       const out = $("#liveTvSearchResults");
       if (!live.length) {
         liveStatus.textContent = `No live channel found for “${q}”. Try another name.`;
