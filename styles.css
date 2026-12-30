@@ -339,3 +339,12 @@ main{max-width:1180px}
 
 /* Dev photo logo */
 .logo{overflow:hidden;border-radius:13px}.logo img{width:100%;height:100%;object-fit:cover;display:block;border-radius:inherit}
+
+.sp-scorers{text-align:center;color:#a7f3d0;font-size:12.5px;margin-top:8px;line-height:1.5}
+.sp-cards{text-align:center;color:#fde68a;font-size:12px;margin-top:4px;line-height:1.5}
+.sp-subs{text-align:center;color:#93c5fd;font-size:12px;margin-top:4px;line-height:1.5}
+.liveSearchBtn{white-space:normal;text-align:left;line-height:1.35}
+#liveTvSearchResults{margin:10px 0}
+#tvShowsResults{margin-top:6px}
+
+.foot-admin{margin:14px 0 0}.admin-link{display:inline-block;color:#8ea3c7;border:1px solid #2b3f63;padding:7px 16px;border-radius:999px;text-decoration:none;font-weight:600;font-size:.85rem}.admin-link:active{background:#16263f}
