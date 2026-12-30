@@ -136,7 +136,8 @@ footer{text-align:center;padding:24px;color:#8ea3c7}.wa{display:inline-block;bac
 .classic-note{color:#7dd3fc}
 .dl-player .classic-embed{border-radius:10px}
 .live-player-wrap{position:relative}
-.liveTapPlay{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2;background:#e11d48;color:#fff;border:0;border-radius:999px;padding:14px 22px;font-weight:800;font-size:16px;cursor:pointer;box-shadow:0 8px 30px rgba(0,0,0,.55)}
+.liveTapPlay.hide{opacity:0;pointer-events:none}
+.liveTapPlay{transition:opacity .3s ease;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2;background:#e11d48;color:#fff;border:0;border-radius:999px;padding:14px 22px;font-weight:800;font-size:16px;cursor:pointer;box-shadow:0 8px 30px rgba(0,0,0,.55)}
 
 /* PWA install bar */
 .install-bar{display:flex;align-items:center;gap:10px;margin:10px 14px;padding:12px 14px;background:#071633;border:1px solid #1e90ff;border-radius:14px;color:#eaf4ff;font-size:14px}

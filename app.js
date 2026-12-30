@@ -1007,12 +1007,17 @@ const SP_TEAM_ALIASES = {
   intermilan: "internazionale", psg: "parissaintgermain",
   paris: "parissaintgermain", atleti: "atleticomadrid",
   athleticclub: "athleticbilbao", bayern: "bayernmunich",
-  dortmund: "borussiadortmund", bvb: "borussiadortmund"
+  dortmund: "borussiadortmund", bvb: "borussiadortmund",
+  afcbournemouth: "bournemouth", bournemouthafc: "bournemouth",
+  crystalpalacefc: "crystalpalace", mancity: "manchestercity",
+  manchestercityfc: "manchestercity", arsenalfc: "arsenal",
+  liverpoolfc: "liverpool", chelseafc: "chelsea"
 };
 function spNormTeam(name) {
   let n = String(name || "").toLowerCase().normalize("NFD")
     .replace(/[̀-ͯ]/g, "").replace(/&/g, "and")
     .replace(/[^a-z0-9]/g, "")
+    .replace(/^(afc|fc)(?=[a-z]{3,})/, "")
     .replace(/(footballclub|fc|cf|afc|sc|ac)$/, "");
   return SP_TEAM_ALIASES[n] || n;
 }
@@ -1033,21 +1038,25 @@ function spMatchState(m) {
   return "unknown";
 }
 function spDedupeMatches(rows) {
-  const byKey = new Map();
+  const entries = [];
+  const rank = x => (spMatchState(x) === "live" ? 3 : spMatchState(x) === "finished" ? 2 : 1) +
+    (x.homeBadge ? .2 : 0) + (x.awayBadge ? .1 : 0) + (x.scorers && x.scorers.length ? .2 : 0);
   (rows || []).forEach(m => {
     if (!m || !(m.homeTeam || m.home || m.strHomeTeam) ||
         !(m.awayTeam || m.away || m.strAwayTeam)) return;
-    const dt = matchDateTime(m);
-    const key = spMatchKey(m) + "|" + (dt ? new Intl.DateTimeFormat("en-CA",
-      { timeZone: KE_TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(dt) : "");
-    const prev = byKey.get(key);
-    if (!prev) { byKey.set(key, m); return; }
-    /* Keep the richer record: live/finished over pre, badges/scorers win. */
-    const rank = x => (spMatchState(x) === "live" ? 3 : spMatchState(x) === "finished" ? 2 : 1) +
-      (x.homeBadge ? .2 : 0) + (x.scorers && x.scorers.length ? .2 : 0);
-    if (rank(m) > rank(prev)) byKey.set(key, Object.assign({}, prev, m));
+    const dt = matchDateTime(m), pair = spMatchKey(m);
+    /* Same normalised pair = same match when kickoffs are missing or close.
+       Providers disagree on timezone/name variants ("AFC Bournemouth" vs
+       "Bournemouth"), which used to leave duplicates in Coming up. */
+    const hit = entries.find(e => e.pair === pair &&
+      (!e.dt || !dt || Math.abs(e.dt - dt) <= 18 * 36e5));
+    if (!hit) { entries.push({ pair, dt, m }); return; }
+    const prev = hit.m;
+    hit.m = rank(m) > rank(prev) ? Object.assign({}, prev, m)
+      : Object.assign({}, m, prev);
+    if (!hit.dt && dt) hit.dt = dt;
   });
-  return [...byKey.values()];
+  return entries.map(e => e.m);
 }
 function spMatchCard(m, live) {
   const home = m.homeTeam || m.home || m.strHomeTeam || "Home";
@@ -2622,11 +2631,34 @@ async function playLiveChannel(ch, btn, force) {
     const rb = slot.querySelector(".liveReload");
     if (rb) rb.onclick = () => playLiveChannel(ch, btn, true);
     const tap = slot.querySelector(".liveTapPlay");
-    if (tap) tap.onclick = () => {
-      const f = slot.querySelector("iframe");
-      if (f) f.src = ch.embedUrl + (ch.embedUrl.includes("?") ? "&" : "?") + "autoplay=1&muted=1";
-      tap.remove();
-    };
+    if (tap) {
+      const frame = slot.querySelector("iframe");
+      let tapTimer = null;
+      const hideTap = () => {
+        if (!tap.isConnected) return;
+        tap.classList.add("hide");
+        setTimeout(() => tap.remove(), 350);
+        if (tapTimer) clearTimeout(tapTimer);
+      };
+      tap.onclick = () => {
+        if (frame) frame.src = ch.embedUrl + (ch.embedUrl.includes("?") ? "&" : "?") + "autoplay=1&muted=1";
+        hideTap();
+      };
+      /* Tapping the cross-origin player itself blurs this window with the
+         iframe focused — that means playback was started there, so the
+         overlay must not stay over the playing picture. Also auto-hide
+         shortly after the player loads (autoplay) as a backstop. */
+      const onBlur = () => {
+        if (document.activeElement === frame) {
+          hideTap();
+          window.removeEventListener("blur", onBlur);
+        }
+      };
+      window.addEventListener("blur", onBlur);
+      if (frame) frame.addEventListener("load", () => {
+        tapTimer = setTimeout(hideTap, 6000);
+      }, { once: true });
+    }
     const yt = slot.querySelector(".liveYoutube");
     if (yt) yt.onclick = async () => {
       yt.disabled = true; yt.textContent = "⏳ Starting YouTube live…";
@@ -2744,7 +2776,19 @@ function renderTvTab(t) {
         return true;
       }).slice(0, 8);
       const out = $("#liveTvSearchResults");
-      if (!live.length) {
+      if (!live.length && saved.length) {
+        /* Saved channel exists (e.g. TV47, whose online live result carries
+           a duration and is filtered out) — never claim "no channel". */
+        liveStatus.textContent = `${saved.map(c => c.name).join(", ")} found — tap to watch here.`;
+        out.innerHTML = `<div class="chips">${saved.map(c =>
+          `<span class="chip liveSavedBtn" data-name="${esc(c.name)}" role="button" tabindex="0">📺 ${esc(c.name)} · ${esc(c.country)}</span>`).join("")}</div>`;
+        out.querySelectorAll(".liveSavedBtn").forEach(chip => {
+          const ch = LIVE_CHANNELS.find(c => c.name === chip.dataset.name);
+          const go = () => playLiveChannel(ch, chip);
+          chip.onclick = go;
+          chip.onkeydown = ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); go(); } };
+        });
+      } else if (!live.length) {
         liveStatus.textContent = `No live channel found for “${q}”. Try another name.`;
         out.innerHTML = "";
       } else {

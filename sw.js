@@ -1,6 +1,6 @@
 /* Yobih Movies service worker — app shell cache only.
    Never caches API responses (they carry the user's key) or media. */
-const CACHE = "yobih-movies-v44";
+const CACHE = "yobih-movies-v45";
 const POSTERS = "yobih-posters-v1";
 const SHELL = [
   "./",
