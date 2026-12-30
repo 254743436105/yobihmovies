@@ -1025,12 +1025,30 @@ function spMatchKey(m) {
   return [spNormTeam(m.homeTeam || m.home || m.strHomeTeam),
     spNormTeam(m.awayTeam || m.away || m.strAwayTeam)].join("|");
 }
+/* Some providers (ESPN Club Friendly especially) leave a match marked
+   "scheduled" long after kickoff and never publish a live clock. If
+   kickoff passed within 150 minutes and the match is not finished /
+   cancelled / postponed, treat it as in play with an ESTIMATED minute
+   (labelled "est."), so it moves from Coming up into Live. */
+function spInferredMinute(m) {
+  const status = String(m.status || m.strStatus || "").toLowerCase();
+  if (String(m.state || "").toLowerCase() === "post" ||
+      /finished|full.?time|^ft$|ended|complete|cancel|postpon|abandon|suspend/.test(status))
+    return null;
+  const dt = matchDateTime(m); if (!dt) return null;
+  const age = (Date.now() - dt.getTime()) / 6e4;
+  if (age < 0 || age > 150) return null;
+  if (age <= 45) return "~" + Math.max(1, Math.floor(age)) + "' est.";
+  if (age < 60) return "HT est.";
+  return "~" + Math.min(90, Math.floor(age - 15)) + "' est.";
+}
 function spMatchState(m) {
   const st = String(m.state || "").toLowerCase();
   const status = String(m.status || m.strStatus || "").toLowerCase();
   if (st === "in" || /live|inplay|in_play|playing|1h|2h|half|extra|penalt/.test(status) &&
       !/notstart|scheduled|finished|full|post/.test(status)) return "live";
-  if (st === "post" || /finished|full.?time|^ft$|post|ended|complete/.test(status)) return "finished";
+  if (st === "post" || /finished|full.?time|^ft$|post|ended|complete|cancel|postpon/.test(status)) return "finished";
+  if (spInferredMinute(m)) return "live";
   if (st === "pre" || /notstart|not started|scheduled|upcoming|pre/.test(status)) return "pre";
   const dt = matchDateTime(m);
   if (dt && dt.getTime() > Date.now()) return "pre";
@@ -1067,12 +1085,13 @@ function spMatchCard(m, live) {
   const _mdt = matchDateTime(m);
   const when = _mdt ? keDateTimeLabel(_mdt)
     : [m.date, m.time].filter(Boolean).join(" · ");
-  const minute = m.progress || m.minute || m.elapsed || (live ? m.status : "") || "";
+  const inferred = live && m._inferred ? spInferredMinute(m) : null;
+  const minute = inferred || m.progress || m.minute || m.elapsed || (live ? m.status : "") || "";
   const badge = (u, name) => u ? `<img class="sp-team-badge" src="${esc(u)}" alt="" loading="lazy" decoding="async">`
     : `<span class="sp-team-badge sp-initials">${esc(String(name).slice(0,2).toUpperCase())}</span>`;
   const state = live ? "live" : spMatchState(m);
   const centre = state === "live"
-    ? `<div class="sp-score">${esc(hasScore ? hs : "-")}<span>:</span>${esc(hasScore ? as : "-")}</div>
+    ? `<div class="sp-score">${esc(hasScore && !inferred ? hs : "-")}<span>:</span>${esc(hasScore && !inferred ? as : "-")}</div>
        <div class="sp-live-badge"><i></i>${esc(minute || "LIVE")}</div>`
     : state === "finished" && hasScore
       ? `<div class="sp-score">${esc(hs)}<span>:</span>${esc(as)}</div><div class="sp-when">Full time</div>`
@@ -1086,7 +1105,10 @@ function spMatchCard(m, live) {
     ${m.cards && m.cards.length ? `<div class="sp-cards">${m.cards.map(esc).join(" · ")}</div>` : ""}
     ${m.subs && m.subs.length ? `<div class="sp-subs">🔁 ${m.subs.map(esc).join(" · ")}</div>` : ""}
     ${m.kickoffLabel ? `<div class="sp-venue">🕐 Kickoff ${esc(m.kickoffLabel)}${m.venue ? " · 📍 " + esc(m.venue) : ""}</div>`
-      : m.venue ? `<div class="sp-venue">📍 ${esc(m.venue)}</div>` : ""}</div>`;
+      : m.venue ? `<div class="sp-venue">📍 ${esc(m.venue)}</div>` : ""}
+    ${m.espnId ? `<button type="button" class="sp-details-btn" data-espn="${esc(m.espnId)}" data-slug="${esc(m.espnSlug || "all")}" data-home="${esc(home)}" data-away="${esc(away)}" aria-expanded="false">📋 Lineups · Stats · Events</button>
+    <div class="sp-details" hidden></div>`
+      : live ? `<div class="sp-venue">Lineups/stats unavailable for this match</div>` : ""}</div>`;
 }
 function spNewsCard(n) {
   const body = String(n.description || n.snippet || "");
@@ -1100,13 +1122,130 @@ function spNewsCard(n) {
     ${body.length > 220 ? `<details class="sp-read"><summary>Read more here</summary><p>${esc(body)}</p></details>` : ""}` : ""}
     </div></article>`;
 }
+
+/* Expandable match details (kila kitu): ESPN summary carries lineups
+   (formation/starters/bench), boxscore stats (possession/shots/corners/
+   fouls/offsides/cards/saves/passes...) and key events (goals/cards/
+   subs). Fetched lazily on tap, cached briefly, honest unavailable. */
+const spDetailsCache = new Map();
+const SP_STAT_ROWS = [
+  ["possessionPct","Possession","%"],["totalShots","Shots"],["shotsOnTarget","Shots on target"],
+  ["wonCorners","Corners"],["foulsCommitted","Fouls"],["offsides","Offsides"],
+  ["yellowCards","Yellow cards"],["redCards","Red cards"],["saves","Saves"],
+  ["totalPasses","Passes"],["accuratePasses","Accurate passes"],["passPct","Pass accuracy","pct"],
+  ["totalCrosses","Crosses"],["accurateCrosses","Accurate crosses"],
+  ["totalTackles","Tackles"],["effectiveTackles","Tackles won"],["interceptions","Interceptions"],
+  ["totalClearance","Clearances"],["blockedShots","Blocked shots"],["totalLongBalls","Long balls"]];
+function spStatVal(v, kind) {
+  if (v == null || v === "") return "-";
+  const n = parseFloat(v);
+  if (isNaN(n)) return String(v);
+  if (kind === "%") return (Math.round(n * 10) / 10) + "%";
+  if (kind === "pct") return Math.round(n <= 1 ? n * 100 : n) + "%";
+  return String(Math.round(n * 10) / 10).replace(/\.0$/, "");
+}
+function spLineupHtml(r) {
+  const roster = (r && r.roster) || [];
+  if (!roster.length) return "";
+  const place = x => parseInt(x.formationPlace, 10) || 99;
+  const row = x => {
+    const a = x.athlete || {};
+    const subIn = x.subbedIn === true || (x.subbedIn && x.subbedIn.didSub);
+    const subOut = x.subbedOut === true || (x.subbedOut && x.subbedOut.didSub);
+    return `<div class="sp-player"><span class="sp-jersey">${esc(x.jersey || a.jersey || "-")}</span>
+      <span class="sp-pname">${esc(a.displayName || a.shortName || "Player")}${subIn ? " 🔁⬆" : ""}${subOut ? " 🔁⬇" : ""}</span>
+      <span class="sp-ppos">${esc((x.position || a.position || {}).abbreviation || "")}</span></div>`;
+  };
+  const starters = roster.filter(x => x.starter).sort((a,b) => place(a) - place(b));
+  const bench = roster.filter(x => !x.starter);
+  return `<div class="sp-lineup"><h5>${esc((r.team || {}).displayName || "Team")}${r.formation ? " · " + esc(r.formation) : ""}</h5>
+    ${starters.length ? starters.map(row).join("") : `<p class="sp-none">Starting XI not published yet.</p>`}
+    ${bench.length ? `<h6>Substitutes</h6>${bench.map(row).join("")}` : ""}</div>`;
+}
+function spMatchDetailsHtml(data) {
+  const rosters = data.rosters || [];
+  const teams = ((data.boxscore || {}).teams) || [];
+  const statOf = (t, name) => {
+    const hit = ((t || {}).statistics || []).find(x => x.name === name);
+    return hit ? hit.displayValue : null;
+  };
+  const homeT = teams.find(t => t.homeAway === "home") || teams[0];
+  const awayT = teams.find(t => t.homeAway === "away") || teams[1];
+  const statRows = SP_STAT_ROWS.filter(([name]) =>
+    statOf(homeT, name) != null || statOf(awayT, name) != null)
+    .filter(([name]) => name !== "possessionPct" ||
+      parseFloat(statOf(homeT, name)) > 0 || parseFloat(statOf(awayT, name)) > 0);
+  const events = (data.keyEvents || []).filter(x => {
+    const t = ((x.type || {}).text || "");
+    return x.scoringPlay || /card|substitution|penalty|var|goal/i.test(t);
+  });
+  const evIcon = x => {
+    const t = ((x.type || {}).text || "").toLowerCase();
+    if (x.scoringPlay || t.includes("goal")) return "⚽";
+    if (t.includes("yellow")) return "🟨";
+    if (t.includes("red card")) return "🟥";
+    if (t.includes("substitution")) return "🔁";
+    if (t.includes("penalty")) return "⚽";
+    return "•";
+  };
+  const evText = x => {
+    const who = (x.participants || []).map(p => (p.athlete || {}).displayName).filter(Boolean);
+    const t = ((x.type || {}).text || "");
+    if (/substitution/i.test(t) && who.length >= 2) return who[0] + " on, " + who[1] + " off";
+    if (x.scoringPlay && who.length) return who[0] + (who[1] ? " (assist " + who[1] + ")" : "") +
+      (/penalty/i.test(t) ? " (pen)" : /own/i.test(t) ? " (OG)" : "");
+    return who[0] ? who[0] + " — " + t : (x.shortText || t);
+  };
+  const lineups = rosters.map(spLineupHtml).filter(Boolean).join("");
+  return `
+    ${statRows.length ? `<h4 class="sp-det-h">📊 Match stats</h4>
+      <div class="sp-stats">${statRows.map(([name, label, kind]) =>
+        `<div class="sp-stat"><span>${esc(spStatVal(statOf(homeT, name), kind))}</span>
+         <small>${esc(label)}</small><span>${esc(spStatVal(statOf(awayT, name), kind))}</span></div>`).join("")}</div>`
+      : `<p class="sp-none">Match stats not available yet — they appear after kickoff.</p>`}
+    ${events.length ? `<h4 class="sp-det-h">⏱ Events — goals, cards, subs</h4>
+      <div class="sp-events">${events.map(x =>
+        `<div class="sp-event"><span class="sp-ev-min">${esc((x.clock || {}).displayValue || "")}</span>
+         <span>${evIcon(x)} ${esc(evText(x))}${x.team && x.team.displayName ? ` <small>(${esc(x.team.displayName)})</small>` : ""}</span></div>`).join("")}</div>` : ""}
+    <h4 class="sp-det-h">👥 Lineups</h4>
+    ${lineups ? `<div class="sp-lineups">${lineups}</div>`
+      : `<p class="sp-none">Lineups not published yet — usually about 1 hour before kickoff.</p>`}`;
+}
+function spBindMatchDetails(holder) {
+  holder.querySelectorAll(".sp-details-btn").forEach(btn => {
+    btn.onclick = async () => {
+      const panel = btn.nextElementSibling;
+      if (!panel) return;
+      const open = panel.hidden;
+      panel.hidden = !open;
+      btn.setAttribute("aria-expanded", String(open));
+      if (!open) return;
+      const key = btn.dataset.espn;
+      const cached = spDetailsCache.get(key);
+      if (cached && Date.now() - cached.at < 45000) { panel.innerHTML = cached.html; return; }
+      panel.innerHTML = `<p class="sp-none">Loading lineups, stats and events…</p>`;
+      try {
+        const res = await fetch("https://site.api.espn.com/apis/site/v2/sports/soccer/" +
+          encodeURIComponent(btn.dataset.slug || "all") + "/summary?event=" +
+          encodeURIComponent(key), { cache: "no-store" });
+        if (!res.ok) throw new Error("summary " + res.status);
+        const data = await res.json();
+        const html = spMatchDetailsHtml(data);
+        spDetailsCache.set(key, { at: Date.now(), html });
+        panel.innerHTML = html;
+      } catch (e) {
+        panel.innerHTML = `<p class="sp-none">Lineups/stats unavailable for this match right now. Tap again to retry.</p>`;
+      }
+    };
+  });
+}
 function renderSportsResult(holder, view, data) {
   if (view.id === "live") {
     const rows = sportsList(data, "events");
     const updated = keTimeLabel(new Date());
     holder.innerHTML = `<div class="sp-live-head"><div>
         <strong><span class="sp-dot"></span>Live scores</strong>
-        <small>${rows.length ? rows.length + " match(es) playing now" : "No matches playing right now"} · updated ${updated} (Kenya time) · auto-refresh 45s</small></div>
+        <small>${rows.length ? rows.length + " match(es) playing now" : "No matches playing right now"} · updated ${updated} (Kenya time) · auto-refresh 45s${data.inferred ? " · minutes marked est. are estimated from kickoff" : ""}</small></div>
         <button type="button" id="sportsLiveRefresh">↻ Refresh</button></div>
       ${rows.length ? `<div class="sp-list">${rows.map(m => spMatchCard(m, true)).join("")}</div>`
         : `<div class="sp-empty">⚽<p>No live matches right now.</p><small>This page checks again automatically every 45 seconds.</small></div>`}
@@ -1114,6 +1253,7 @@ function renderSportsResult(holder, view, data) {
         <div class="sp-list">${data.upcoming.map(m => spMatchCard(m, false)).join("")}</div>` : ""}`;
     const rb = holder.querySelector("#sportsLiveRefresh");
     if (rb) rb.onclick = () => loadSports(true);
+    spBindMatchDetails(holder);
     return;
   }
   if (view.id === "scorers") {
@@ -1189,6 +1329,7 @@ function renderSportsResult(holder, view, data) {
       (groups[d] = groups[d] || []).push(m); });
     holder.innerHTML = Object.entries(groups).map(([d, ms]) =>
       `<h3 class="sp-day">📅 ${esc(d)}</h3><div class="sp-list">${ms.map(m => spMatchCard(m, false)).join("")}</div>`).join("");
+    spBindMatchDetails(holder);
     return;
   }
   renderResult(holder, data);
@@ -1253,7 +1394,8 @@ function spIsInPlay(m) {
 }
 function spMinuteNum(m) {
   const t = String(m.progress || m.minute || m.elapsed || "");
-  const n = parseInt(t, 10); return isNaN(n) ? 0 : n;
+  const n = parseInt(t.replace(/^~/, ""), 10);
+  return isNaN(n) ? (/HT/.test(t) ? 45 : 0) : n;
 }
 function spKickoffLabel(iso, date, time) {
   const d = parseProviderDateTime(iso, date, time);
@@ -1261,9 +1403,15 @@ function spKickoffLabel(iso, date, time) {
   return [date, time].filter(Boolean).join(" ");
 }
 function spNormKey(m) { return spMatchKey(m); }
-async function spEspnDay(offset) {
+const SP_ESPN_LEAGUES = ["eng.1","eng.2","esp.1","ger.1","ita.1","fra.1","ned.1",
+  "por.1","sco.1","tur.1","bel.1","aut.1","sui.1","gre.1","usa.1","mex.1",
+  "bra.1","arg.1","col.1","chi.1","uefa.champions","uefa.europa",
+  "uefa.europa.conf","caf.champions","afc.champions","ken.1","rsa.1","nga.1",
+  "gha.1","ind.1","jpn.1","aus.1","chn.1","club.friendly"];
+async function spEspnDay(offset, slug) {
   const ymd = keYmd(offset).replace(/-/g, "");
-  const res = await fetch("https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=" + ymd + "&limit=1000",
+  const res = await fetch("https://site.api.espn.com/apis/site/v2/sports/soccer/" +
+    (slug || "all") + "/scoreboard?dates=" + ymd + "&limit=1000",
     { cache: "no-store" });
   if (!res.ok) throw new Error("scoreboard " + res.status);
   const data = await res.json();
@@ -1287,7 +1435,7 @@ async function spEspnDay(offset) {
         " " + ((x.clock || {}).displayValue || "");
     }).filter(x => x.trim() !== "↔");
     const st = ((e.status || {}).type || {});
-    return { id: "espn-" + e.id, homeTeam: teamName(home), awayTeam: teamName(away),
+    return { id: "espn-" + e.id, espnId: String(e.id), espnSlug: slug || "all", homeTeam: teamName(home), awayTeam: teamName(away),
       homeScore: home.score, awayScore: away.score,
       homeBadge: home.team && home.team.logo, awayBadge: away.team && away.team.logo,
       league: c.altGameNote || "", venue: c.venue && c.venue.fullName,
@@ -1308,7 +1456,9 @@ async function loadSportsLiveMerged() {
     ...SPORTS_LEAGUES.map(([code]) =>
       junex(E("League Fixtures", "/api/sports/league/fixtures", ["league","type"]),
         { league: code, type: "upcoming" }).then(d => sportsList(d, "events"))),
-    spEspnDay(-1), spEspnDay(0), spEspnDay(1)
+    spEspnDay(-1), spEspnDay(0), spEspnDay(1),
+    /* "all" can omit leagues on busy days; pull the main leagues too */
+    ...SP_ESPN_LEAGUES.map(slug => spEspnDay(0, slug))
   ];
   const settled = await Promise.allSettled(jobs);
   const all = [];
@@ -1319,15 +1469,22 @@ async function loadSportsLiveMerged() {
     if (!m || !(m.homeTeam || m.home) || !(m.awayTeam || m.away)) return;
     m.kickoffLabel = m.kickoffLabel || spKickoffLabel(m.kickoff, m.date, m.time);
     const key = spNormKey(m);
-    const inPlay = m._espn ? m.state === "in" : spIsInPlay(m);
+    const inferredMin = spInferredMinute(m);
+    const inPlay = (m._espn ? m.state === "in" : spIsInPlay(m)) || !!inferredMin;
+    if (inPlay && inferredMin && !(m._espn ? m.state === "in" : spIsInPlay(m))) {
+      m = Object.assign({}, m, { _inferred: true, progress: inferredMin });
+    }
     if (inPlay) {
       const prev = liveByKey.get(key);
       /* prefer the record with scorers/minute (ESPN) */
-      if (!prev || (m.scorers && m.scorers.length) || (!prev.progress && m.progress))
+      if (!prev || (prev._inferred && !m._inferred) ||
+          (m.scorers && m.scorers.length) || (!prev.progress && m.progress))
         liveByKey.set(key, Object.assign({}, prev || {}, m,
           { scorers: (m.scorers && m.scorers.length ? m.scorers : (prev || {}).scorers) || [],
             cards: (m.cards && m.cards.length ? m.cards : (prev || {}).cards) || [],
-            subs: (m.subs && m.subs.length ? m.subs : (prev || {}).subs) || [] }));
+            subs: (m.subs && m.subs.length ? m.subs : (prev || {}).subs) || [],
+            espnId: m.espnId || (prev || {}).espnId,
+            espnSlug: m.espnSlug || (prev || {}).espnSlug }));
     } else {
       const _dt = matchDateTime(m); const ko = _dt ? _dt.getTime() : NaN;
       if (!isNaN(ko) && !m.kickoff) m.kickoff = _dt.toISOString();
@@ -1336,7 +1493,7 @@ async function loadSportsLiveMerged() {
       if (isPre && !isNaN(ko) && ko > now - 36e5 && ko < now + 36 * 36e5) {
         const prev = upcomingByKey.get(key);
         if (!prev || m._espn || (m.homeBadge && !prev.homeBadge))
-          upcomingByKey.set(key, Object.assign({}, prev || {}, m));
+          upcomingByKey.set(key, Object.assign({}, prev || {}, m, { espnId: m.espnId || (prev || {}).espnId, espnSlug: m.espnSlug || (prev || {}).espnSlug }));
       }
     }
   });
@@ -1345,7 +1502,8 @@ async function loadSportsLiveMerged() {
   const upcoming = [...upcomingByKey.values()]
     .filter(m => !liveByKey.has(spNormKey(m)))
     .sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff)).slice(0, 30);
-  return { events: live, upcoming };
+  return { events: live, upcoming,
+    inferred: live.filter(m => m._inferred).length };
 }
 async function loadSports(silent) {
   const out = $("#sportsResults"); if (!out) return;
