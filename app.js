@@ -207,6 +207,9 @@ const _apiCache=new Map(),_apiInflight=new Map();
 function _cacheable(path){return /^\/api\/(movie|tvshow|sports|search|spotify\/search|shazam\/search)/.test(path);}
 function _freshMs(path){
   if(path.includes("/sports/live")) return 30000;
+  if(path.includes("goalnivo/highlights")) return 60000;
+  if(path.includes("/sports/news")) return 300000;
+  if(path.includes("/sports/search/")) return 300000;
   if(path==="/api/movie/genres") return 86400000;
   if(/^\/api\/movie\/(trending|popular|top-rated|now-playing|upcoming|discover)$/.test(path)) return 1800000;
   return 600000;
@@ -225,18 +228,18 @@ function _readCache(ck){
   }catch(e){}
   return null;
 }
-async function junex(ep, values) {
+async function junex(ep, values, opts) {
   const _ck=ep.path+"|"+JSON.stringify(values||{});
   if(_cacheable(ep.path)&&(!ep.method||ep.method==="GET")){
     const hit=_readCache(_ck), age=hit?Date.now()-hit.t:Infinity;
-    if(hit&&age<_freshMs(ep.path)) return hit.v;
+    if(hit&&age<_freshMs(ep.path)&&!(opts&&opts.force)) return hit.v;
     if(_apiInflight.has(_ck)){
       if(hit&&age<_staleMs(ep.path)) return hit.v; // instant stale, refresh already running
       return _apiInflight.get(_ck);
     }
     const job=_junexRaw(ep,values).then(v=>_storeCache(_ck,v)).finally(()=>_apiInflight.delete(_ck));
     _apiInflight.set(_ck,job);
-    if(hit&&age<_staleMs(ep.path)){ job.catch(()=>{}); return hit.v; } // stale-while-revalidate: never wait on repeat visits
+    if(hit&&age<_staleMs(ep.path)&&!(opts&&opts.force)){ job.catch(()=>{}); return hit.v; } // stale-while-revalidate: never wait on repeat visits
     return job;
   }
   try{return await _junexRaw(ep,values);}catch(e){
@@ -925,6 +928,7 @@ const SPORTS_COUNTRIES = ["England","Kenya","Spain","Germany","Italy","France"];
 const SPORTS_VIEWS = [
   { id:"live", label:"Live", run:() => ["/api/sports/live", { sport:"Soccer" }] },
   { id:"fixtures", label:"Fixtures", league:true, run:l => ["/api/sports/league/fixtures", { league:l, type:"upcoming" }] },
+  { id:"results", label:"Results", run:() => ["/api/sports/live", { sport:"Soccer" }] },
   { id:"standings", label:"Standings", league:true, run:l => ["/api/sports/league/standings", { league:l }] },
   { id:"scorers", label:"Top Scorers", league:true, run:l => ["/api/sports/league/scorers", { league:l }] },
   { id:"transfers", label:"Transfers", run:() => ["/api/sports/news", { limit:"30" }] },
@@ -932,11 +936,13 @@ const SPORTS_VIEWS = [
   { id:"leagues", label:"Leagues", run:() => ["/api/sports/leagues", {}] },
   { id:"nchi", label:"Countries", country:true, run:(l,c) => ["/api/sports/leagues/country", { country:c, sport:"Soccer" }] },
   { id:"habari", label:"News", run:() => ["/api/sports/news", { limit:"20" }] },
-  { id:"highlights", label:"Highlights", run:() => ["/api/sports/goalnivo/highlights", { limit:"15" }] }
+  { id:"highlights", label:"Highlights", run:() => ["/api/sports/goalnivo/highlights", { limit:"50" }] }
 ];
-const SPORTS_SEARCH = { team:["Team","/api/sports/search/team"],
-  player:["Player","/api/sports/search/player"], events:["Match","/api/sports/search/events"] };
-let sportsView = "live", sportsLeague = "epl", sportsCountry = "England", sportsKind = "team";
+const SPORTS_SEARCH = { all:["All Sports",""], team:["Team","/api/sports/search/team"],
+  player:["Player","/api/sports/search/player"], events:["Match","/api/sports/search/events"],
+  league:["League","/api/sports/search/league"], news:["News","/api/sports/news"],
+  highlights:["Highlights","/api/sports/goalnivo/highlights"] };
+let sportsView = "live", sportsLeague = "epl", sportsCountry = "England", sportsKind = "all";
 
 
 function sportsList(data, key) {
@@ -1094,7 +1100,7 @@ function spMatchCard(m, live) {
     ? `<div class="sp-score">${esc(hasScore && !inferred ? hs : "-")}<span>:</span>${esc(hasScore && !inferred ? as : "-")}</div>
        <div class="sp-live-badge"><i></i>${esc(minute || "LIVE")}</div>`
     : state === "finished" && hasScore
-      ? `<div class="sp-score">${esc(hs)}<span>:</span>${esc(as)}</div><div class="sp-when">Full time</div>`
+      ? `<div class="sp-score">${esc(hs)}<span>:</span>${esc(as)}</div><div class="sp-when">${esc(/^(aet|pen)/i.test(m.statusDetail || "") ? m.statusDetail : "Full time")}</div>`
       : `<div class="sp-vs">VS</div>${when ? `<div class="sp-when">${esc(when)}</div>` : ""}`;
   return `<div class="sp-match${live ? " is-live" : ""}">
     ${m.league || m.competition ? `<div class="sp-league">${esc(m.league || m.competition)}${m.matchRound ? " · " + esc(m.matchRound) : ""}</div>` : ""}
@@ -1239,6 +1245,52 @@ function spBindMatchDetails(holder) {
     };
   });
 }
+
+/* Highlights: freshest first (provider createdAt), Kenya date shown,
+   searchable by team/player words. Search pulls a bigger fresh batch
+   and filters titles; every card plays inside Yobih Movies. */
+function spNormText(v) {
+  return String(v || "").toLowerCase().normalize("NFD")
+    .replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+}
+function spQueryHit(text, q) {
+  const hay = " " + spNormText(text) + " ";
+  return spNormText(q).split(" ").filter(w => w.length > 1)
+    .every(w => hay.includes(w));
+}
+function spHighlightDate(h) {
+  const raw = h.createdAt || h.published || h.date || h.created_at;
+  const d = raw ? parseProviderDateTime(raw) : null;
+  return d ? keDateTimeLabel(d) : "";
+}
+function spSortHighlights(rows) {
+  const seen = new Set();
+  return (rows || []).filter(h => h && (h.title || h.videoUrl))
+    .filter(h => { const k = String(h.id || h.title); if (seen.has(k)) return false; seen.add(k); return true; })
+    .sort((a, b) => (Date.parse(b.createdAt || b.published || b.date || 0) || 0) -
+                    (Date.parse(a.createdAt || a.published || a.date || 0) || 0));
+}
+function spHighlightCard(h) {
+  const when = spHighlightDate(h);
+  return `<article class="sp-news sp-highlight">
+    ${h.videoUrl ? `<video controls preload="none" playsinline ${h.thumbnail ? `poster="${esc(h.thumbnail)}"` : ""} src="${esc(h.videoUrl)}"></video>`
+      : (h.thumbnail ? `<img src="${esc(h.thumbnail)}" alt="" loading="lazy" decoding="async">` : "")}
+    <div class="sp-news-body"><h4>${esc(h.title || "Highlight")}</h4>
+    <p class="sp-date">${when ? "🕐 " + esc(when) + " · " : ""}${h.duration ? "⏱ " + esc(h.duration) + " · " : ""}${h.views != null ? "👁 " + esc(h.views) + " views" : ""}</p>
+    ${h.videoUrl ? `<p class="sp-date">▶ Plays here inside Yobih Movies</p>` : ""}</div></article>`;
+}
+async function spFetchHighlights(limit, force) {
+  const data = await junex(E("Highlights", "/api/sports/goalnivo/highlights", ["limit"]),
+    { limit: String(limit || 50) }, force ? { force: true } : undefined);
+  return spSortHighlights(sportsList(data, "highlights"));
+}
+function spHighlightsHtml(rows, q) {
+  if (!rows.length) return `<p class="notice">${q
+    ? `No highlights found for “${esc(q)}” yet. New highlights appear after matches — try a team name like Arsenal.`
+    : "No highlights right now. Tap ↻ Refresh for the latest."}</p>`;
+  return `<p class="sp-hl-count">${rows.length} highlight(s)${q ? ` for “${esc(q)}”` : ""} · newest first · Kenya time</p>
+    <div class="sp-news-list">${rows.map(spHighlightCard).join("")}</div>`;
+}
 function renderSportsResult(holder, view, data) {
   if (view.id === "live") {
     const rows = sportsList(data, "events");
@@ -1253,6 +1305,47 @@ function renderSportsResult(holder, view, data) {
         <div class="sp-list">${data.upcoming.map(m => spMatchCard(m, false)).join("")}</div>` : ""}`;
     const rb = holder.querySelector("#sportsLiveRefresh");
     if (rb) rb.onclick = () => loadSports(true);
+    spBindMatchDetails(holder);
+    return;
+  }
+  if (view.id === "results") {
+    const rows = sportsList(data, "results");
+    const dateYmd = data.date || spResultsDate || spResultsDefaultDate();
+    holder.innerHTML = `<div class="sp-hl-head"><div><strong>🏁 Full-time results</strong>
+        <small>Final score · scorers · cards · lineups · stats — Kenya date &amp; time (EAT)</small></div>
+        <button type="button" id="spResRefresh">↻ Refresh</button></div>
+      <div class="chips scroll-chips" id="spResLeagues">${SP_RESULTS_LEAGUES.map(([slug, label]) =>
+        `<span class="chip${slug === spResultsLeague ? " active" : ""}" data-res-league="${slug}">${label}</span>`).join("")}</div>
+      <div class="row sp-res-dates">
+        <button type="button" class="ghost" id="spResPrev">‹ Prev day</button>
+        <input id="spResDate" type="date" value="${esc(dateYmd)}" max="${esc(keYmd(0))}" aria-label="Results date (Kenya)">
+        <button type="button" class="ghost" id="spResYesterday">Yesterday</button>
+        <button type="button" class="ghost" id="spResToday">Today</button>
+        <button type="button" class="ghost" id="spResNext">Next day ›</button>
+      </div>
+      <div class="row sp-search-row sp-hl-search">
+        <input id="spResQuery" type="search" placeholder="Search results — team, league or scorer, e.g. Arsenal"
+          autocomplete="off" value="${esc(spResultsQuery)}">
+        <button id="spResSearchBtn" type="button">🔍 Search results</button>
+      </div>
+      <div id="spResList">${spResultsListHtml(rows, spResultsQuery, dateYmd)}</div>`;
+    const list = holder.querySelector("#spResList");
+    const runSearch = () => {
+      spResultsQuery = holder.querySelector("#spResQuery").value.trim();
+      list.innerHTML = spResultsListHtml(rows, spResultsQuery, dateYmd);
+      spBindMatchDetails(list);
+    };
+    holder.querySelector("#spResSearchBtn").onclick = runSearch;
+    holder.querySelector("#spResQuery").addEventListener("keydown", e => { if (e.key === "Enter") runSearch(); });
+    holder.querySelectorAll("[data-res-league]").forEach(ch => ch.onclick = () => {
+      spResultsLeague = ch.dataset.resLeague; loadSports(); });
+    const goDate = ymd => { if (ymd && ymd <= keYmd(0)) { spResultsDate = ymd; loadSports(); } };
+    holder.querySelector("#spResDate").onchange = e => goDate(e.target.value);
+    holder.querySelector("#spResPrev").onclick = () => goDate(spYmdShift(dateYmd, -1));
+    holder.querySelector("#spResNext").onclick = () => goDate(spYmdShift(dateYmd, 1));
+    holder.querySelector("#spResYesterday").onclick = () => goDate(keYmd(-1));
+    holder.querySelector("#spResToday").onclick = () => goDate(keYmd(0));
+    holder.querySelector("#spResRefresh").onclick = () => loadSports();
     spBindMatchDetails(holder);
     return;
   }
@@ -1296,14 +1389,41 @@ function renderSportsResult(holder, view, data) {
     return;
   }
   if (view.id === "highlights") {
-    const rows = sportsList(data, "highlights");
-    holder.innerHTML = rows.length ? `<div class="sp-news-list">${rows.map(h => `<article class="sp-news">
-      ${h.videoUrl ? `<video controls preload="none" playsinline ${h.thumbnail ? `poster="${esc(h.thumbnail)}"` : ""} src="${esc(h.videoUrl)}"></video>`
-        : (h.thumbnail ? `<img src="${esc(h.thumbnail)}" alt="" loading="lazy" decoding="async">` : "")}
-      <div class="sp-news-body"><h4>${esc(h.title || "Highlight")}</h4>
-      ${h.duration ? `<p class="sp-date">⏱ ${esc(h.duration)}</p>` : ""}
-      ${h.videoUrl ? `<p class="sp-date">▶ Plays here inside Yobih Movies</p>` : ""}</div></article>`).join("")}</div>`
-      : `<p class="notice">No highlights right now. Try again later.</p>`;
+    const rows = spSortHighlights(sportsList(data, "highlights"));
+    holder.innerHTML = `<div class="sp-hl-head"><div><strong>🎬 Latest highlights</strong>
+        <small>Updated ${keTimeLabel(new Date())} (Kenya time) · newest first</small></div>
+        <button type="button" id="spHlRefresh">↻ Refresh</button></div>
+      <div class="row sp-search-row sp-hl-search">
+        <input id="spHlQuery" type="search" placeholder="Search highlights, e.g. Arsenal" autocomplete="off">
+        <button id="spHlSearchBtn" type="button">🔍 Search highlights</button>
+      </div>
+      <div id="spHlResults">${spHighlightsHtml(rows, "")}</div>`;
+    const results = holder.querySelector("#spHlResults");
+    const runHlSearch = async () => {
+      const q = holder.querySelector("#spHlQuery").value.trim();
+      if (!q) { results.innerHTML = spHighlightsHtml(rows, ""); return; }
+      results.innerHTML = `<p class="muted">⏳ Searching highlights for “${esc(q)}”…</p>`;
+      try {
+        let pool = rows;
+        let hit = pool.filter(h => spQueryHit(h.title, q));
+        if (!hit.length) { pool = await spFetchHighlights(100, true);
+          hit = pool.filter(h => spQueryHit(h.title, q)); }
+        results.innerHTML = spHighlightsHtml(hit, q);
+      } catch (e) {
+        const hit = rows.filter(h => spQueryHit(h.title, q));
+        results.innerHTML = hit.length ? spHighlightsHtml(hit, q)
+          : `<p class="notice">Could not search highlights right now. Try again.</p>`;
+      }
+    };
+    holder.querySelector("#spHlSearchBtn").onclick = runHlSearch;
+    holder.querySelector("#spHlQuery").addEventListener("keydown", e => { if (e.key === "Enter") runHlSearch(); });
+    holder.querySelector("#spHlRefresh").onclick = async (ev) => {
+      ev.target.disabled = true; ev.target.textContent = "⏳ Refreshing…";
+      try { const fresh = await spFetchHighlights(50, true);
+        renderSportsResult(holder, view, { highlights: fresh }); }
+      catch (e) { ev.target.disabled = false; ev.target.textContent = "↻ Refresh";
+        results.innerHTML = `<p class="notice">Refresh failed — showing the highlights already loaded.</p>` + spHighlightsHtml(rows, ""); }
+    };
     return;
   }
   if (view.id === "leagues" || view.id === "nchi") {
@@ -1342,7 +1462,7 @@ async function openLeagueView(league, section) {
   stopSportsLiveRefresh();
   const coded = ["epl","laliga","bundesliga","seriea","ligue1","ucl"].includes(league.code);
   section = section || (coded ? "standings" : "teams");
-  const sections = coded ? [["standings","Standings"],["fixtures","Fixtures"],["scorers","Top Scorers"]]
+  const sections = coded ? [["standings","Standings"],["fixtures","Fixtures"],["results","Results"],["scorers","Top Scorers"]]
     : [["teams","Teams"]];
   out.innerHTML = `<button type="button" id="leagueBackBtn">← Back to leagues</button>
     <h3>${esc(league.name)}</h3>
@@ -1364,6 +1484,23 @@ async function openLeagueView(league, section) {
         <button type="button" class="sp-view-btn" data-team="${i}">View ›</button></div>`).join("")}</div>`
         : `<p class="notice">No teams listed for this league right now.</p>`;
       body.querySelectorAll("[data-team]").forEach(b => b.onclick = () => openTeamView(rows[+b.dataset.team]));
+      return;
+    }
+    if (section === "results") {
+      const slug = { epl: "eng.1", laliga: "esp.1", bundesliga: "ger.1",
+        seriea: "ita.1", ligue1: "fra.1", ucl: "uefa.champions" }[league.code];
+      let dateYmd = spResultsDate || spResultsDefaultDate();
+      let rows = await spFetchResults(dateYmd, slug);
+      if (!rows.length && dateYmd === keYmd(0)) {
+        dateYmd = keYmd(-1); rows = await spFetchResults(dateYmd, slug);
+      }
+      stop();
+      body.innerHTML = `<h3 class="sp-day">🏁 ${esc(league.name)} full-time results — ` +
+        `${esc(keDateLabel(new Date(dateYmd + "T12:00:00Z")))} (Kenya)</h3>` +
+        (rows.length ? `<div class="sp-list">${rows.map(m => spMatchCard(m, false)).join("")}</div>`
+          : `<p class="notice">No full-time ${esc(league.name)} results on this date. ` +
+            `Open Sports → Results to pick another date or league.</p>`);
+      spBindMatchDetails(body);
       return;
     }
     const routes = { standings: ["/api/sports/league/standings", { league: league.code }],
@@ -1408,13 +1545,14 @@ const SP_ESPN_LEAGUES = ["eng.1","eng.2","esp.1","ger.1","ita.1","fra.1","ned.1"
   "bra.1","arg.1","col.1","chi.1","uefa.champions","uefa.europa",
   "uefa.europa.conf","caf.champions","afc.champions","ken.1","rsa.1","nga.1",
   "gha.1","ind.1","jpn.1","aus.1","chn.1","club.friendly"];
-async function spEspnDay(offset, slug) {
-  const ymd = keYmd(offset).replace(/-/g, "");
+async function spEspnDay(offset, slug, ymdStr) {
+  const ymd = (ymdStr || keYmd(offset)).replace(/-/g, "");
   const res = await fetch("https://site.api.espn.com/apis/site/v2/sports/soccer/" +
     (slug || "all") + "/scoreboard?dates=" + ymd + "&limit=1000",
     { cache: "no-store" });
   if (!res.ok) throw new Error("scoreboard " + res.status);
   const data = await res.json();
+  const leagueName = ((data.leagues || [])[0] || {}).name || "";
   return (data.events || []).map(e => {
     const c = (e.competitions || [])[0] || {};
     const comps = c.competitors || [];
@@ -1438,8 +1576,10 @@ async function spEspnDay(offset, slug) {
     return { id: "espn-" + e.id, espnId: String(e.id), espnSlug: slug || "all", homeTeam: teamName(home), awayTeam: teamName(away),
       homeScore: home.score, awayScore: away.score,
       homeBadge: home.team && home.team.logo, awayBadge: away.team && away.team.logo,
-      league: c.altGameNote || "", venue: c.venue && c.venue.fullName,
+      league: c.altGameNote || (slug && slug !== "all" ? leagueName : ""),
+      venue: c.venue && c.venue.fullName,
       progress: (e.status || {}).displayClock || "", status: st.name || "",
+      statusDetail: st.shortDetail || st.detail || "",
       state: st.state || "", kickoff: e.date,
       kickoffLabel: spKickoffLabel(e.date), scorers, cards, subs, _espn: true };
   });
@@ -1505,6 +1645,73 @@ async function loadSportsLiveMerged() {
   return { events: live, upcoming,
     inferred: live.filter(m => m._inferred).length };
 }
+/* Results / full time — every league (EPL, La Liga, Bundesliga, Champions
+   League, Championship na zote): finished matches with final score,
+   scorers, cards and subs on the card, plus Lineups · Stats · Events on
+   tap. League filter chips + Kenya-date picker + team/league search.
+   ESPN scoreboards carry state=post + details; neighbouring days are
+   fetched and filtered to the chosen KENYA date so a 22:30 EAT kickoff
+   never lands on the wrong day. */
+const SP_RESULTS_LEAGUES = [["all","All leagues"],["eng.1","EPL"],["eng.2","Championship"],
+  ["esp.1","La Liga"],["ger.1","Bundesliga"],["ita.1","Serie A"],["fra.1","Ligue 1"],
+  ["uefa.champions","Champions League"],["uefa.europa","Europa League"],
+  ["uefa.europa.conf","Conference League"],["ned.1","Eredivisie"],["por.1","Portugal"],
+  ["sco.1","Scotland"],["tur.1","Turkey"],["bel.1","Belgium"],["ken.1","Kenya"],
+  ["rsa.1","South Africa"],["usa.1","MLS"],["mex.1","Mexico"],["bra.1","Brazil"],
+  ["arg.1","Argentina"],["caf.champions","CAF Champions"],["club.friendly","Club Friendly"]];
+let spResultsLeague = "all", spResultsDate = null, spResultsQuery = "";
+function spYmdShift(ymd, days) {
+  const d = new Date(ymd + "T12:00:00Z");
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+function spKenyaYmdOf(d) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: KE_TZ,
+    year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+}
+function spResultsDefaultDate() {
+  /* Morning in Kenya: last night's full-time results are the useful page. */
+  const hour = parseInt(keFmt(new Date(), { hour: "2-digit" }), 10);
+  return hour < 12 ? keYmd(-1) : keYmd(0);
+}
+async function spFetchResults(dateYmd, slug) {
+  const jobs = slug && slug !== "all"
+    ? [-1, 0, 1].map(off => spEspnDay(null, slug, spYmdShift(dateYmd, off)))
+    : [-1, 0, 1].map(off => spEspnDay(null, "all", spYmdShift(dateYmd, off)))
+        .concat(SP_ESPN_LEAGUES.map(s => spEspnDay(null, s, dateYmd)));
+  const settled = await Promise.allSettled(jobs);
+  const all = [];
+  settled.forEach(r => { if (r.status === "fulfilled" && Array.isArray(r.value)) all.push(...r.value); });
+  const finished = all.filter(m => {
+    if (!m || !m.homeTeam || !m.awayTeam) return false;
+    if (!(m.state === "post" || spMatchState(m) === "finished")) return false;
+    const dt = matchDateTime(m);
+    return dt && spKenyaYmdOf(dt) === dateYmd;
+  }).sort((a, b) =>
+    ((b.scorers || []).length + (b.cards || []).length) -
+    ((a.scorers || []).length + (a.cards || []).length));
+  return spDedupeMatches(finished)
+    .sort((a, b) => (matchDateTime(b) || 0) - (matchDateTime(a) || 0));
+}
+async function loadSportsResults() {
+  if (!spResultsDate) spResultsDate = spResultsDefaultDate();
+  const rows = await spFetchResults(spResultsDate, spResultsLeague);
+  return { results: rows, date: spResultsDate, league: spResultsLeague };
+}
+function spResultsListHtml(rows, q, dateYmd) {
+  const hit = q ? rows.filter(m => spQueryHit(
+    [m.homeTeam, m.awayTeam, m.league, (m.scorers || []).join(" ")].join(" "), q)) : rows;
+  if (!hit.length) return `<p class="notice">${q
+    ? `No full-time results found for “${esc(q)}” on this date. Try another team or date.`
+    : `No full-time results for ${esc(keDateLabel(new Date(dateYmd + "T12:00:00Z")))} yet. ` +
+      `Matches still playing are in Live — or pick Yesterday / another league.`}</p>`;
+  const groups = {};
+  hit.forEach(m => { const k = m.league || "Football"; (groups[k] = groups[k] || []).push(m); });
+  return `<p class="sp-hl-count">${hit.length} full-time result(s)${q ? ` for “${esc(q)}”` : ""} · ` +
+    `${esc(keDateLabel(new Date(dateYmd + "T12:00:00Z")))} · Kenya time (EAT)</p>` +
+    Object.entries(groups).map(([league, ms]) =>
+      `<h3 class="sp-day">🏆 ${esc(league)}</h3><div class="sp-list">${ms.map(m => spMatchCard(m, false)).join("")}</div>`).join("");
+}
 async function loadSports(silent) {
   const out = $("#sportsResults"); if (!out) return;
   const view = SPORTS_VIEWS.find(v => v.id === sportsView);
@@ -1513,7 +1720,9 @@ async function loadSports(silent) {
   const stop = silent ? () => {} : startLoading(out, "Loading Sports: " + view.label, loadSports);
   try {
     const data = view.id === "live" ? await loadSportsLiveMerged()
-      : await junex(E(view.label, path, Object.keys(params)), params);
+      : view.id === "results" ? await loadSportsResults()
+      : await junex(E(view.label, path, Object.keys(params)), params,
+          view.id === "highlights" ? { force: true } : undefined);
     stop();
     out.innerHTML = view.note ? `<p class="notice">${esc(view.note)}</p>` : "";
     const holder = document.createElement("div");
@@ -1535,8 +1744,10 @@ async function loadSports(silent) {
       const r = $("#sportsRetry"); if (r) r.onclick = loadSports; }
   }
 }
-const SP_PLACEHOLDERS = { team:"Search a team, e.g. Arsenal", player:"Search a player, e.g. Messi",
-  events:"Search a match, e.g. Arsenal vs Chelsea" };
+const SP_PLACEHOLDERS = { all:"Search all Sports — team, player, match, league, news, highlights",
+  team:"Search a team, e.g. Arsenal", player:"Search a player, e.g. Messi",
+  events:"Search a match, e.g. Arsenal vs Chelsea", league:"Search a league, e.g. Premier League",
+  news:"Search sports news, e.g. Arsenal", highlights:"Search highlights, e.g. Arsenal" };
 function spInitials(name){ return esc(String(name||"?").trim().split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase()); }
 function spPersonCard(item, kind, i) {
   const name = item.name || item.player || item.team || "Result";
@@ -1631,16 +1842,107 @@ function openMatchView(m, back) {
     <p class="notice">Live scores update in the Live tab. Live match video needs paid broadcast rights, so Yobih Movies shows scores, fixtures and highlights.</p>`;
   out.querySelector("#spBackBtn").onclick = back || (() => loadSports());
 }
+/* Global Sports search: one button covers EVERY category — teams,
+   players, matches, leagues, news and highlights — grouped with
+   in-site View actions. Single-category chips search just that one. */
+async function spSearchAll(q) {
+  const jobs = {
+    teams: junex(E("Search Team", "/api/sports/search/team", ["q"]), { q })
+      .then(d => { let r = sportsList(d, "results"); if (!r.length && d && d.name) r = [d]; return r; }),
+    players: junex(E("Search Player", "/api/sports/search/player", ["q"]), { q })
+      .then(d => { let r = sportsList(d, "results"); if (!r.length && d && d.name) r = [d]; return r; }),
+    matches: junex(E("Search Match", "/api/sports/search/events", ["q"]), { q })
+      .then(d => spDedupeMatches(sportsList(d, "events"))),
+    leagues: junex(E("Search League", "/api/sports/search/league", ["q"]), { q })
+      .then(d => sportsList(d, "results").length ? sportsList(d, "results") : sportsList(d, "leagues")),
+    news: junex(E("Sports News", "/api/sports/news", ["limit"]), { limit: "50" })
+      .then(d => sportsList(d, "news").filter(n =>
+        spQueryHit((n.title || "") + " " + (n.description || n.snippet || ""), q))),
+    highlights: spFetchHighlights(100, false)
+      .then(rows => rows.filter(h => spQueryHit(h.title, q)))
+  };
+  const settled = await Promise.allSettled(Object.values(jobs));
+  const out = {};
+  Object.keys(jobs).forEach((k, idx) =>
+    out[k] = settled[idx].status === "fulfilled" ? settled[idx].value : []);
+  return out;
+}
+function spLeagueCards(rows) {
+  return `<div class="sp-leagues">${rows.map((l, i) => `<div class="sp-league-card">
+    <div><h4>${esc(l.name || "League")}</h4>
+    <p>${esc([l.country, l.alternate].filter(Boolean).join(" · "))}</p></div>
+    <button type="button" class="sp-league-view" data-league-idx="${i}">View ›</button></div>`).join("")}</div>`;
+}
+function spBindLeagueCards(holder, rows) {
+  holder.querySelectorAll(".sp-league-view").forEach(b => b.onclick = () => {
+    const l = rows[+b.dataset.leagueIdx];
+    openLeagueView({ code: l.code || "", id: l.id || "", name: l.name || "League" });
+  });
+}
 async function searchSports(q) {
   const out = $("#sportsResults");
   const [label, path] = SPORTS_SEARCH[sportsKind];
-  if (!q) { out.innerHTML = `<p class="muted">Type a ${esc(label.toLowerCase())} name first, then tap Search.</p>`; return; }
+  if (!q) { out.innerHTML = `<p class="muted">Type a name first, then tap Search.</p>`; return; }
   stopSportsLiveRefresh();
-  const stop = startLoading(out, "Searching " + label.toLowerCase() + ": " + q, () => searchSports(q));
+  const back = () => searchSports(q);
+  const stop = startLoading(out, "Searching " + label + ": " + q, () => searchSports(q));
   try {
+    if (sportsKind === "all") {
+      const r = await spSearchAll(q);
+      stop();
+      const total = r.teams.length + r.players.length + r.matches.length +
+        r.leagues.length + r.news.length + r.highlights.length;
+      if (!total) {
+        out.innerHTML = `<p class="notice">Nothing in Sports for “${esc(q)}” — no team, player, match, league, news or highlight. Check the spelling and try again.</p>`;
+        return;
+      }
+      out.innerHTML = `<h3 class="sp-section">🔍 All Sports results for “${esc(q)}”</h3>` +
+        (r.teams.length ? `<h3 class="sp-section">🛡️ Teams</h3><div class="sp-list">${r.teams.slice(0, 8).map((t, i) => spPersonCard(t, "team", i)).join("")}</div>` : "") +
+        (r.players.length ? `<h3 class="sp-section">👤 Players</h3><div class="sp-list">${r.players.slice(0, 8).map((t, i) => spPersonCard(t, "player", 100 + i)).join("")}</div>` : "") +
+        (r.matches.length ? `<h3 class="sp-section">⚽ Matches</h3><div class="sp-list">${r.matches.slice(0, 8).map(m =>
+          `<div class="sp-match-wrap">${spMatchCard(m, /live|half/i.test(m.status || ""))}
+           <button type="button" class="sp-view-btn sp-match-view">View match ›</button></div>`).join("")}</div>` : "") +
+        (r.leagues.length ? `<h3 class="sp-section">🏆 Leagues</h3>` + spLeagueCards(r.leagues.slice(0, 8)) : "") +
+        (r.highlights.length ? `<h3 class="sp-section">🎬 Highlights</h3>` + spHighlightsHtml(r.highlights.slice(0, 10), q) : "") +
+        (r.news.length ? `<h3 class="sp-section">📰 News</h3><div class="sp-news-list">${r.news.slice(0, 10).map(spNewsCard).join("")}</div>` : "");
+      out.querySelectorAll("[data-sp-view]").forEach(b => b.onclick = () => {
+        const idx = +b.dataset.spView;
+        if (idx >= 100) openPlayerView(r.players[idx - 100], back);
+        else openTeamView(r.teams[idx], back);
+      });
+      out.querySelectorAll(".sp-match-view").forEach((b, i) => b.onclick = () => openMatchView(r.matches[i], back));
+      spBindLeagueCards(out, r.leagues.slice(0, 8));
+      spBindMatchDetails(out);
+      return;
+    }
+    if (sportsKind === "highlights") {
+      let rows = (await spFetchHighlights(100, true)).filter(h => spQueryHit(h.title, q));
+      stop();
+      out.innerHTML = `<h3 class="sp-section">🎬 Highlights for “${esc(q)}”</h3>` + spHighlightsHtml(rows, q);
+      return;
+    }
+    if (sportsKind === "news") {
+      const data = await junex(E("Sports News", "/api/sports/news", ["limit"]), { limit: "50" });
+      stop();
+      const rows = sportsList(data, "news").filter(n =>
+        spQueryHit((n.title || "") + " " + (n.description || n.snippet || ""), q));
+      out.innerHTML = rows.length
+        ? `<h3 class="sp-section">📰 News for “${esc(q)}”</h3><div class="sp-news-list">${rows.map(spNewsCard).join("")}</div>`
+        : `<p class="notice">No sports news found for “${esc(q)}”. Try a team or player name.</p>`;
+      return;
+    }
+    if (sportsKind === "league") {
+      const data = await junex(E("Search League", path, ["q"]), { q });
+      stop();
+      const rows = sportsList(data, "results").length ? sportsList(data, "results") : sportsList(data, "leagues");
+      out.innerHTML = rows.length
+        ? `<h3 class="sp-section">🏆 Leagues for “${esc(q)}”</h3>` + spLeagueCards(rows)
+        : `<p class="notice">No league found for “${esc(q)}”. Check the spelling and try again.</p>`;
+      spBindLeagueCards(out, rows);
+      return;
+    }
     const data = await junex(E("Search " + label, path, ["q"]), { q });
     stop();
-    const back = () => searchSports(q);
     if (sportsKind === "events") {
       const rows = spDedupeMatches(sportsList(data, "events"));
       out.innerHTML = rows.length
@@ -1649,6 +1951,7 @@ async function searchSports(q) {
              <button type="button" class="sp-view-btn sp-match-view">View match ›</button></div>`).join("")}</div>`
         : `<p class="notice">No match found for “${esc(q)}”. Check the spelling and try again.</p>`;
       out.querySelectorAll(".sp-match-view").forEach((b,i) => b.onclick = () => openMatchView(rows[i], back));
+      spBindMatchDetails(out);
       return;
     }
     let rows = sportsList(data, "results");
@@ -1667,7 +1970,7 @@ async function searchSports(q) {
     });
   } catch (e) {
     stop();
-    if (/no (team|player|event|match).*found|not found/i.test(e.message || ""))
+    if (/no (team|player|event|match|league).*found|not found/i.test(e.message || ""))
       out.innerHTML = `<p class="notice">No ${esc(label.toLowerCase())} found for “${esc(q)}”. Check the spelling and try again.</p>`;
     else { out.innerHTML = errorHtml(e, "sportsRetry");
       const r = $("#sportsRetry"); if (r) r.onclick = () => searchSports(q); }
@@ -1680,7 +1983,7 @@ function renderSportsTab(t) {
       `<span class="chip${k === sportsKind ? " active" : ""}" data-kind="${k}">${label}</span>`).join("")}</div>
     <div class="row sp-search-row">
       <input id="sportsQuery" type="search" placeholder="${esc(SP_PLACEHOLDERS[sportsKind])}" autocomplete="off">
-      <button id="sportsSearchBtn" type="button">🔍 Search</button>
+      <button id="sportsSearchBtn" type="button">${sportsKind === "all" ? "🔍 Search all Sports" : sportsKind === "highlights" ? "🔍 Search highlights" : "🔍 Search"}</button>
     </div>
     <div class="chips" id="sportsViews">${SPORTS_VIEWS.map(v =>
       `<span class="chip${v.id === sportsView ? " active" : ""}" data-view="${v.id}">${v.label}</span>`).join("")}</div>
