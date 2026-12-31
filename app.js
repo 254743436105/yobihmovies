@@ -2539,6 +2539,7 @@ const classicEmbedUrl = c => "https://archive.org/embed/" + c.id;
 const classicPosterUrl = c => "https://archive.org/services/img/" + c.id;
 const classicPageUrl = c => "https://archive.org/details/" + c.id;
 let classicsQuery = "", classicsGenre = "All", classicsPlaying = null, classicsNonce = 0, classicsShown = 24;
+let classicsSort = "featured", classicsDecade = "All";
 let classicsQuality = "sd", classicsMode = "direct", classicsAttempt = 0;
 let classicsResumeAt = 0, classicsNote = "", classicsRetryTimer = null, classicsTickTimer = null;
 function classicsClearTimers() {
@@ -2561,17 +2562,84 @@ function saveClassic(c) {
     meta:c.license + " · Internet Archive · full film, not a trailer" });
   if (row && row.status === "link") notice(c.title + " saved to Downloads — it plays in full there.");
 }
+
+const CLASSIC_PICKS = ["His Girl Friday","Night of the Living Dead","The General","Metropolis","Nosferatu","Big Buck Bunny","Sintel","House on Haunted Hill","Gulliver's Travels","Plan 9 from Outer Space"];
+function classicPicks() {
+  const out = [];
+  for (const t of CLASSIC_PICKS) { const c = CLASSICS.find(x => x.title === t); if (c) out.push(c); }
+  return out.length ? out : CLASSICS.slice(0, 10);
+}
+function classicFeatured() {
+  const picks = classicPicks();
+  const day = Math.floor(Date.now() / 86400000);
+  return picks[day % picks.length];
+}
+const classicDecadeOf = c => Math.floor(c.year / 10) * 10;
+function classicCard(c) {
+  return `<article class="clx-card" data-play-card="${esc(c.id)}" role="button" tabindex="0" aria-label="Play ${esc(c.title)} full" title="Tap to play full">
+    <button type="button" class="clx-poster" data-play="${esc(c.id)}" aria-label="Play ${esc(c.title)} full">
+      <span class="clx-fallback">${esc(c.title)}</span>
+      <img src="${esc(classicPosterUrl(c))}" alt="" loading="lazy" decoding="async" onerror="this.remove()">
+      <span class="clx-shade"></span>
+      <span class="clx-badge">FULL · FREE</span>
+      ${c.hdFile ? `<span class="clx-hd">HD</span>` : `<span class="clx-hd clx-sd">${esc(c.quality)}</span>`}
+      <span class="clx-year">${c.year}</span>
+      <span class="clx-play">▶</span>
+    </button>
+    <div class="clx-body">
+      <h4>${esc(c.title)}</h4>
+      <p class="clx-meta"><span>${esc(c.genre)}</span><span>${c.year}</span><span>~${c.sizeMb} MB</span></p>
+      <div class="clx-actions">
+        <button type="button" class="clx-play-btn" data-play="${esc(c.id)}">▶ Play full</button>
+        <a class="clx-icon-btn" href="${esc(classicStreamUrl(c, "sd"))}" target="_blank" rel="noopener noreferrer" aria-label="Download ${esc(c.title)} MP4" title="Download MP4">⬇</a>
+        <button type="button" class="clx-icon-btn" data-save-classic="${esc(c.id)}" aria-label="Save ${esc(c.title)} to Downloads" title="Save to Downloads">🔖</button>
+      </div>
+    </div>
+  </article>`;
+}
 function renderClassicsTab() {
   classicsClearTimers();
   const genres = ["All", ...new Set(CLASSICS.map(c => c.genre))];
+  const decades = ["All", ...new Set(CLASSICS.map(classicDecadeOf))].sort((a,b) => a === "All" ? -1 : b === "All" ? 1 : a - b);
   const q = classicsQuery.trim().toLowerCase();
   const list = CLASSICS.filter(c =>
     (classicsGenre === "All" || c.genre === classicsGenre) &&
+    (classicsDecade === "All" || classicDecadeOf(c) === classicsDecade) &&
     (!q || (c.title + " " + c.year + " " + c.genre).toLowerCase().includes(q)));
+  if (classicsSort === "newest") list.sort((a,b) => b.year - a.year || a.title.localeCompare(b.title));
+  else if (classicsSort === "oldest") list.sort((a,b) => a.year - b.year || a.title.localeCompare(b.title));
+  else if (classicsSort === "az") list.sort((a,b) => a.title.localeCompare(b.title));
+  else if (classicsSort === "smallest") list.sort((a,b) => a.sizeMb - b.sizeMb);
+  const feat = classicFeatured();
+  const picks = classicPicks();
+  const hdCount = CLASSICS.filter(c => c.hdFile).length;
+  const yearMin = Math.min(...CLASSICS.map(c => c.year)), yearMax = Math.max(...CLASSICS.map(c => c.year));
   const p = classicsPlaying;
   const curMb = p ? classicSizeMb(p, classicsQuality) : 0;
-  $("#view-main").innerHTML = `<div class="hero"><h2>🎞️ Free Classics</h2>
-    <p class="muted">${CLASSICS.length} free movies that play in full right here — free and legal (public domain / Creative Commons, Internet Archive). No key needed.</p></div>
+  $("#view-main").innerHTML = `<section class="clx-hero">
+      <img class="clx-hero-bg" src="${esc(classicPosterUrl(feat))}" alt="" decoding="async" onerror="this.remove()">
+      <div class="clx-hero-shade"></div>
+      <div class="clx-hero-body">
+        <p class="clx-eyebrow">🎞️ Free Classics · Full movies · No key needed</p>
+        <h2>${esc(feat.title)}</h2>
+        <p class="clx-hero-meta">${feat.year} · ${esc(feat.genre)} · ${feat.hdFile ? "HD available" : esc(feat.quality)} · ~${feat.sizeMb} MB · ${esc(feat.license)}</p>
+        <p class="clx-hero-blurb">Today's featured classic — plays in full right here, free and legal from Internet Archive.</p>
+        <div class="clx-hero-actions">
+          <button type="button" class="clx-hero-play" data-play="${esc(feat.id)}">▶ Play featured</button>
+          <button type="button" class="clx-hero-ghost" id="classicsSurprise">🎲 Surprise me</button>
+        </div>
+        <div class="clx-stats">
+          <span><strong>${CLASSICS.length}</strong> full films</span>
+          <span><strong>${genres.length - 1}</strong> genres</span>
+          <span><strong>${hdCount}</strong> with HD</span>
+          <span><strong>${yearMin}–${yearMax}</strong></span>
+        </div>
+      </div>
+    </section>
+    ${!q && classicsGenre === "All" && classicsDecade === "All" ? `<div class="clx-section-head"><h3>⭐ Yobih Picks</h3><span>Start here</span></div>
+    <div class="clx-rail">${picks.map(c => `<button type="button" class="clx-rail-card" data-play="${esc(c.id)}" aria-label="Play ${esc(c.title)} full">
+      <span class="clx-rail-poster"><span class="clx-fallback">${esc(c.title)}</span><img src="${esc(classicPosterUrl(c))}" alt="" loading="lazy" decoding="async" onerror="this.remove()"><span class="clx-play">▶</span></span>
+      <strong>${esc(c.title)}</strong><small>${c.year} · ${esc(c.genre)}</small></button>`).join("")}</div>` : ""}
     ${p ? `<div class="classic-player" id="classicPlayer">
       ${classicsMode === "embed"
         ? `<iframe class="classic-embed" src="${esc(classicEmbedUrl(p))}" title="${esc(p.title)} — Archive player"
@@ -2606,28 +2674,29 @@ function renderClassicsTab() {
         <button type="button" id="classicSave">⬇ Save to Downloads</button>
         <a class="dl ghost-link" href="${esc(classicPageUrl(p))}" target="_blank" rel="noopener noreferrer">Archive.org</a>
       </div></div>` : ""}
-    <div class="row"><input id="classicsSearch" type="search" aria-label="Search a classic"
-      placeholder="Search a classic, e.g. Chaplin or 1940" value="${esc(classicsQuery)}"></div>
-    <div class="chips" id="classicsGenres">${genres.map(g =>
-      `<span class="chip${g === classicsGenre ? " active" : ""}" data-genre="${esc(g)}">${esc(g)}</span>`).join("")}</div>
-    <p class="muted">${list.length} movie(s) · play in full, not trailers</p>
-    ${list.length ? `<div class="cards classics-grid">${list.slice(0, classicsShown).map(c => `
-      <div class="item classic-card" data-play-card="${esc(c.id)}" role="button" tabindex="0" aria-label="Play ${esc(c.title)} full" title="Tap to play full">
-        <button type="button" class="classic-poster" data-play="${esc(c.id)}" aria-label="Play ${esc(c.title)} full">
-          <img src="${esc(classicPosterUrl(c))}" alt="" loading="lazy" decoding="async">
-          <span class="classic-badge">FULL · FREE</span><span class="classic-play">▶</span></button>
-        <h4>${esc(c.title)} (${c.year})</h4>
-        <p>${esc(c.genre)} · ${esc(c.quality)} · ~${c.sizeMb} MB</p>
-        <p class="classic-blurb">${esc(c.blurb)}</p>
-        <div class="song-actions">
-          <button type="button" class="playBtn" data-play="${esc(c.id)}">▶ Play full</button>
-          <button type="button" class="dlBtn" data-save-classic="${esc(c.id)}" aria-label="Save ${esc(c.title)} to Downloads">⬇ Save</button>
-        </div>
-      </div>`).join("")}</div>
-     ${list.length > classicsShown ? `<div style="text-align:center;margin-top:16px"><button type="button" id="classicsMore">Show more (${list.length - classicsShown} remaining)</button></div>` : ""}`
-    : `<div class="dl-empty"><h3>No classic found</h3>
-        <p class="muted">Try another name or choose a different genre.</p>
-        <button type="button" id="classicsReset">Show all</button></div>`}
+    <div class="clx-toolbar">
+      <label class="clx-search"><span>🔍</span><input id="classicsSearch" type="search" aria-label="Search classics"
+        placeholder="Search title, year or genre…" value="${esc(classicsQuery)}">
+        ${classicsQuery ? `<button type="button" id="classicsClear" aria-label="Clear search">✕</button>` : ""}</label>
+      <label class="clx-sort"><span>Sort</span><select id="classicsSort" aria-label="Sort classics">
+        <option value="featured"${classicsSort === "featured" ? " selected" : ""}>Featured</option>
+        <option value="newest"${classicsSort === "newest" ? " selected" : ""}>Newest first</option>
+        <option value="oldest"${classicsSort === "oldest" ? " selected" : ""}>Oldest first</option>
+        <option value="az"${classicsSort === "az" ? " selected" : ""}>Title A–Z</option>
+        <option value="smallest"${classicsSort === "smallest" ? " selected" : ""}>Smallest file</option>
+      </select></label>
+    </div>
+    <div class="chips scroll-chips clx-chips" id="classicsGenres">${genres.map(g =>
+      `<span class="chip${g === classicsGenre ? " active" : ""}" data-genre="${esc(g)}">${esc(g)}${g === "All" ? ` · ${CLASSICS.length}` : ` · ${CLASSICS.filter(c => c.genre === g).length}`}</span>`).join("")}</div>
+    <div class="chips scroll-chips clx-chips clx-decades" id="classicsDecades">${decades.map(d =>
+      `<span class="chip${d === classicsDecade ? " active" : ""}" data-decade="${d}">${d === "All" ? "All years" : d + "s"}</span>`).join("")}</div>
+    <div class="clx-section-head"><h3>${classicsGenre === "All" ? "All Classics" : esc(classicsGenre) + " Classics"}</h3>
+      <span>Showing ${Math.min(classicsShown, list.length)} of ${list.length} · full films, not trailers</span></div>
+    ${list.length ? `<div class="clx-grid">${list.slice(0, classicsShown).map(classicCard).join("")}</div>
+     ${list.length > classicsShown ? `<div class="clx-more"><button type="button" id="classicsMore">Show more (${list.length - classicsShown} remaining)</button></div>` : ""}`
+    : `<div class="dl-empty"><div class="big">🎞️</div><h3>No classic found</h3>
+        <p class="muted">Try another name, genre or decade.</p>
+        <button type="button" id="classicsReset">Show all ${CLASSICS.length}</button></div>`}
     <p class="muted" style="margin-top:18px">Source: Internet Archive (archive.org) — public domain and Creative Commons only. Every movie plays in full here; to download, tap Download MP4 or Save to Downloads.</p>`;
   const input = $("#classicsSearch");
   input.oninput = () => { classicsShown = 24; classicsQuery = input.value; const pos = input.selectionStart;
@@ -2635,7 +2704,21 @@ function renderClassicsTab() {
   $("#classicsGenres").querySelectorAll(".chip").forEach(ch => ch.onclick = () => {
     classicsGenre = ch.dataset.genre; classicsShown = 24; renderClassicsTab(); });
   const reset = $("#classicsReset");
-  if (reset) reset.onclick = () => { classicsQuery = ""; classicsGenre = "All"; classicsShown = 24; renderClassicsTab(); };
+  if (reset) reset.onclick = () => { classicsQuery = ""; classicsGenre = "All"; classicsDecade = "All"; classicsSort = "featured"; classicsShown = 24; renderClassicsTab(); };
+  const clearBtn = $("#classicsClear");
+  if (clearBtn) clearBtn.onclick = () => { classicsQuery = ""; classicsShown = 24; renderClassicsTab(); const n = $("#classicsSearch"); if (n) n.focus(); };
+  const sortSel = $("#classicsSort");
+  if (sortSel) sortSel.onchange = () => { classicsSort = sortSel.value; classicsShown = 24; renderClassicsTab(); };
+  const decWrap = $("#classicsDecades");
+  if (decWrap) decWrap.querySelectorAll(".chip").forEach(ch => ch.onclick = () => {
+    classicsDecade = ch.dataset.decade === "All" ? "All" : Number(ch.dataset.decade);
+    classicsShown = 24; renderClassicsTab(); });
+  const surprise = $("#classicsSurprise");
+  if (surprise) surprise.onclick = () => {
+    classicsPlaying = CLASSICS[Math.floor(Math.random() * CLASSICS.length)];
+    classicsQuality = "sd"; classicsMode = "direct"; classicsAttempt = 0;
+    classicsResumeAt = 0; classicsNote = ""; classicsNonce++;
+    renderClassicsTab(); window.scrollTo({ top:0, behavior:"smooth" }); };
   const moreBtn = $("#classicsMore");
   if (moreBtn) moreBtn.onclick = () => { classicsShown += 24; renderClassicsTab(); };
   $("#view-main").querySelectorAll("[data-play],[data-play-card]").forEach(b => {
@@ -2652,7 +2735,7 @@ function renderClassicsTab() {
     b.addEventListener("mouseenter", warmClassic);
   });
   $("#view-main").querySelectorAll("[data-play],[data-play-card]").forEach(b => b.onclick = (ev) => {
-    if (ev.target.closest("[data-save-classic]")) return; // Save button keeps its own job
+    if (ev.target.closest("[data-save-classic], a")) return; // Save/download keep their own job
     if (b.dataset.playCard && ev.target.closest("[data-play]")) return; // inner poster/Play handles it once
     classicsPlaying = CLASSICS.find(c => c.id === (b.dataset.play || b.dataset.playCard));
     classicsQuality = "sd"; classicsMode = "direct"; classicsAttempt = 0;
