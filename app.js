@@ -3274,16 +3274,16 @@ $("#tabs").addEventListener("click", e => { const b = e.target.closest("[data-ta
    live is members-only on YouTube since Nov 2026 (KES 350/mo) — listed with
    an honest note + official live page button; embed plays if they open it. */
 const LIVE_CHANNELS = [
-  { name: "K24 TV", country: "Kenya", channelId: "UCt3SE-Mvs3WwP7UW-PiFdqQ", aliases: ["k24"] },
-  { name: "KTN News", country: "Kenya", channelId: "UCKVsdeoHExltrWMuK0hOWmg", aliases: ["ktn"] },
-  { name: "NTV Kenya", country: "Kenya", channelId: "UCqBJ47FjJcl61fmSbcadAVg", aliases: ["ntv"] },
+  { name: "K24 TV", country: "Kenya", channelId: "UCt3SE-Mvs3WwP7UW-PiFdqQ", aliases: ["k24"], officialUrl: "https://k24.digital" },
+  { name: "KTN News", country: "Kenya", channelId: "UCKVsdeoHExltrWMuK0hOWmg", aliases: ["ktn"], officialUrl: "https://www.standardmedia.co.ke/ktnnews" },
+  { name: "NTV Kenya", country: "Kenya", channelId: "UCqBJ47FjJcl61fmSbcadAVg", aliases: ["ntv"], officialUrl: "https://ntvkenya.co.ke/live" },
   { name: "TV47 Kenya", country: "Kenya", channelId: "UC_zA9UIWE1fB-jfFk_DBSYw", aliases: ["tv47"], embedUrl: "https://wowstrm.xyz/embed/tv47", officialUrl: "https://www.tv47.digital/live-tv" },
   { name: "Citizen TV", country: "Kenya · members-only live", channelId: "UChBQgieUidXV1CmDxSdRm3g", aliases: ["citizen"], members: true },
   { name: "Inooro TV", country: "Kenya · members-only live", channelId: "UCZlNMLTVNxzwB0axilK-rDw", aliases: ["inooro"], members: true },
-  { name: "DW News", country: "Germany · English", channelId: "UCknLrEdhRCp1aegoMqRaCZg", aliases: ["dw"] },
-  { name: "Al Jazeera English", country: "Qatar · English", channelId: "UCNye-wNBqNL5ZzHSJj3l8Bg", aliases: ["al jazeera"] },
+  { name: "DW News", country: "Germany · English", channelId: "UCknLrEdhRCp1aegoMqRaCZg", aliases: ["dw"], hlsUrl: "https://dwamdstream102.akamaized.net/hls/live/2015525/dwstream102/index.m3u8", officialUrl: "https://www.dw.com/en/live-tv/s-100825" },
+  { name: "Al Jazeera English", country: "Qatar · English", channelId: "UCNye-wNBqNL5ZzHSJj3l8Bg", aliases: ["al jazeera"], hlsUrl: "https://live-hls-apps-aje-fa.getaj.net/AJE/index.m3u8", officialUrl: "https://www.aljazeera.com/live" },
   { name: "Sky News", country: "UK · English", channelId: "UCoMdktPbSTixAyNGwb-UYkQ", aliases: ["sky news"] },
-  { name: "France 24 English", country: "France · English", channelId: "UCQfwfsi5VrQ8yKZ-UWmAEFg", aliases: ["france 24"] },
+  { name: "France 24 English", country: "France · English", channelId: "UCQfwfsi5VrQ8yKZ-UWmAEFg", aliases: ["france 24"], hlsUrl: "https://live.france24.com/hls/live/2037218-b/F24_EN_HI_HLS/master_5000.m3u8", officialUrl: "https://www.france24.com/en/live" },
   { name: "NASA", country: "USA · space (live events)", channelId: "UCLA_DiR1FfKNvjuUpBHmylQ", aliases: ["nasa"] }
 ];
 const liveIdCache = new Map();
@@ -3307,13 +3307,51 @@ async function resolveLiveId(ch, force) {
   job.catch(() => liveIdCache.delete(ch.channelId));
   return job;
 }
+let hlsJsPromise = null;
+function loadHlsJs() {
+  if (window.Hls) return Promise.resolve(window.Hls);
+  if (!hlsJsPromise) hlsJsPromise = new Promise((resolve, reject) => {
+    const sc = document.createElement("script");
+    sc.src = "https://cdn.jsdelivr.net/npm/hls.js@1.5.13/dist/hls.min.js";
+    sc.onload = () => resolve(window.Hls);
+    sc.onerror = () => { hlsJsPromise = null; reject(new Error("hls.js failed")); };
+    document.head.appendChild(sc);
+  });
+  return hlsJsPromise;
+}
+let liveHls = null;
+function destroyLiveHls() { if (liveHls) { try { liveHls.destroy(); } catch(e){} liveHls = null; } }
 async function playLiveChannel(ch, btn, force) {
   const slot = $("#liveTvSlot"); if (!slot) return;
+  destroyLiveHls();
   document.querySelectorAll("audio,video").forEach(a => { try { a.pause(); } catch(e){} });
   document.querySelectorAll(".liveChannelBtn").forEach(b => b.classList.toggle("active", b === btn));
   const official = ch.officialUrl || `https://www.youtube.com/channel/${ch.channelId}/live`;
-  const render = (src, mode) => {
-    slot.innerHTML = `<p class="muted songStatus">🔴 LIVE — ${esc(ch.name)} · plays inside Yobih Movies</p>
+  const ytEmbed = async () => {
+    let vid = "";
+    try { vid = await Promise.race([resolveLiveId(ch, force), new Promise(r => setTimeout(() => r(""), 6000))]); } catch(e) {}
+    return vid
+      ? `https://www.youtube-nocookie.com/embed/${esc(vid)}?autoplay=1&playsinline=1&rel=0`
+      : `https://www.youtube-nocookie.com/embed/live_stream?channel=${esc(ch.channelId)}&autoplay=1&playsinline=1&rel=0`;
+  };
+  const buttons = mode => `<p><button class="btn liveReload" type="button">↻ Reload live</button>
+    ${mode !== "youtube" ? `<button class="btn liveYoutube" type="button">▶ Official YouTube live</button>` : ""}
+    ${ch.hlsUrl && mode === "youtube" ? `<button class="btn liveHlsBtn" type="button">📡 Official stream (no logo)</button>` : ""}
+    ${ch.embedUrl && mode === "youtube" ? `<button class="btn liveOfficialEmbed" type="button">▶ Official ${esc(ch.name)} player</button>` : ""}
+    <a class="btn" href="${esc(official)}" target="_blank" rel="noopener">Official live page ↗</a></p>`;
+  const wire = mode => {
+    const rb = slot.querySelector(".liveReload");
+    if (rb) rb.onclick = () => playLiveChannel(ch, btn, true);
+    const yt = slot.querySelector(".liveYoutube");
+    if (yt) yt.onclick = async () => { destroyLiveHls(); yt.disabled = true; yt.textContent = "⏳ Starting YouTube live…"; renderIframe(await ytEmbed(), "youtube"); };
+    const hb = slot.querySelector(".liveHlsBtn");
+    if (hb) hb.onclick = () => renderHls();
+    const oe = slot.querySelector(".liveOfficialEmbed");
+    if (oe) oe.onclick = () => renderIframe(ch.embedUrl, "official-embed");
+  };
+  const renderIframe = (src, mode) => {
+    destroyLiveHls();
+    slot.innerHTML = `<p class="muted songStatus">🔴 LIVE — ${esc(ch.name)} · ${mode === "youtube" ? "official YouTube live" : "official broadcaster player"} · plays inside Yobih Movies</p>
     <div class="live-player-wrap">
     <iframe class="classic-embed trailer-embed" src="${esc(src)}"
       title="${esc(ch.name)} live" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen fetchpriority="high"></iframe>
@@ -3321,62 +3359,66 @@ async function playLiveChannel(ch, btn, force) {
     </div>
     ${mode === "official-embed" ? `<p class="muted">If the player stays dark, tap play above — or switch to the official YouTube live below.</p>` : ""}
     ${ch.members ? `<p class="muted">${esc(ch.name)} live is members-only on YouTube (KES 350/month). If it does not play here, join on their official channel.</p>` : ""}
-    <p><button class="btn liveReload" type="button">↻ Reload live</button>
-    ${ch.embedUrl && mode !== "youtube" ? `<button class="btn liveYoutube" type="button">▶ Official YouTube live</button>` : ""}
-    ${ch.embedUrl && mode === "youtube" ? `<button class="btn liveOfficialEmbed" type="button">▶ Official ${esc(ch.name)} player</button>` : ""}
-    <a class="btn" href="${esc(official)}" target="_blank" rel="noopener">Official live page ↗</a></p>`;
-    const rb = slot.querySelector(".liveReload");
-    if (rb) rb.onclick = () => playLiveChannel(ch, btn, true);
+    ${buttons(mode)}`;
+    wire(mode);
     const tap = slot.querySelector(".liveTapPlay");
     if (tap) {
       const frame = slot.querySelector("iframe");
       let tapTimer = null;
-      const hideTap = () => {
-        if (!tap.isConnected) return;
-        tap.classList.add("hide");
-        setTimeout(() => tap.remove(), 350);
-        if (tapTimer) clearTimeout(tapTimer);
-      };
-      tap.onclick = () => {
-        if (frame) frame.src = ch.embedUrl + (ch.embedUrl.includes("?") ? "&" : "?") + "autoplay=1&muted=1";
-        hideTap();
-      };
-      /* Tapping the cross-origin player itself blurs this window with the
-         iframe focused — that means playback was started there, so the
-         overlay must not stay over the playing picture. Also auto-hide
-         shortly after the player loads (autoplay) as a backstop. */
-      const onBlur = () => {
-        if (document.activeElement === frame) {
-          hideTap();
-          window.removeEventListener("blur", onBlur);
-        }
-      };
+      const hideTap = () => { if (!tap.isConnected) return; tap.classList.add("hide"); setTimeout(() => tap.remove(), 350); if (tapTimer) clearTimeout(tapTimer); };
+      tap.onclick = () => { if (frame) frame.src = ch.embedUrl + (ch.embedUrl.includes("?") ? "&" : "?") + "autoplay=1&muted=1"; hideTap(); };
+      const onBlur = () => { if (document.activeElement === frame) { hideTap(); window.removeEventListener("blur", onBlur); } };
       window.addEventListener("blur", onBlur);
-      if (frame) frame.addEventListener("load", () => {
-        tapTimer = setTimeout(hideTap, 6000);
-      }, { once: true });
+      if (frame) frame.addEventListener("load", () => { tapTimer = setTimeout(hideTap, 6000); }, { once: true });
     }
-    const yt = slot.querySelector(".liveYoutube");
-    if (yt) yt.onclick = async () => {
-      yt.disabled = true; yt.textContent = "⏳ Starting YouTube live…";
-      let vid = "";
-      try { vid = await resolveLiveId(ch, true); } catch(e) {}
-      render(vid
-        ? `https://www.youtube-nocookie.com/embed/${vid}?autoplay=1&playsinline=1&rel=0`
-        : `https://www.youtube-nocookie.com/embed/live_stream?channel=${ch.channelId}&autoplay=1&playsinline=1&rel=0`, "youtube");
+  };
+  const renderHls = async () => {
+    slot.innerHTML = `<p class="muted songStatus">🔴 LIVE — ${esc(ch.name)} · 📡 official broadcaster stream · plays inside Yobih Movies</p>
+    <div class="live-player-wrap">
+      <video class="classic-embed live-video" controls autoplay playsinline preload="auto"></video>
+    </div>
+    <p class="muted liveHlsStatus">Starting official stream…</p>
+    ${buttons("hls")}`;
+    wire("hls");
+    const video = slot.querySelector("video");
+    const status = slot.querySelector(".liveHlsStatus");
+    let fellBack = false;
+    const fallback = async why => {
+      if (fellBack || !video.isConnected) return; fellBack = true; destroyLiveHls();
+      if (status) status.textContent = why + " Switching to official YouTube live…";
+      renderIframe(await ytEmbed(), "youtube");
     };
-    const oe = slot.querySelector(".liveOfficialEmbed");
-    if (oe) oe.onclick = () => render(ch.embedUrl, "official-embed");
+    const startTimer = setTimeout(() => { if (video.isConnected && video.readyState < 2) fallback("Official stream is taking long."); }, 12000);
+    video.addEventListener("playing", () => { clearTimeout(startTimer); if (status) status.textContent = "📡 Official stream playing — no YouTube logo."; }, { once: true });
+    const tryPlay = () => { const pr = video.play(); if (pr) pr.catch(() => { video.muted = true; video.play().catch(()=>{}); if (status) status.textContent = "Playing muted — tap the speaker for sound."; }); };
+    try {
+      if (video.canPlayType("application/vnd.apple.mpegurl")) {
+        video.src = ch.hlsUrl;
+        video.addEventListener("error", () => fallback("Official stream failed."), { once: true });
+        tryPlay();
+      } else {
+        const Hls = await loadHlsJs();
+        if (!video.isConnected) return;
+        if (!Hls || !Hls.isSupported()) { fallback("This browser cannot play the official stream."); return; }
+        liveHls = new Hls({ capLevelToPlayerSize: true, maxBufferLength: 20, liveSyncDurationCount: 3 });
+        liveHls.loadSource(ch.hlsUrl);
+        liveHls.attachMedia(video);
+        liveHls.on(Hls.Events.MANIFEST_PARSED, tryPlay);
+        let recoveries = 0;
+        liveHls.on(Hls.Events.ERROR, (ev, data) => {
+          if (!data || !data.fatal) return;
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && recoveries < 2) { recoveries++; liveHls.startLoad(); }
+          else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && recoveries < 2) { recoveries++; liveHls.recoverMediaError(); }
+          else fallback("Official stream failed.");
+        });
+      }
+    } catch(e) { fallback("Official stream failed."); }
   };
   slot.innerHTML = `<p class="muted songStatus">🔴 LIVE — ${esc(ch.name)} · starting…</p>`;
   slot.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  if (ch.embedUrl) { render(ch.embedUrl, "official-embed"); return; }
-  let vid = "";
-  try { vid = await Promise.race([resolveLiveId(ch, force), new Promise(r => setTimeout(() => r(""), 6000))]); } catch(e) {}
-  if (!document.body.contains(slot)) return;
-  render(vid
-    ? `https://www.youtube-nocookie.com/embed/${esc(vid)}?autoplay=1&playsinline=1&rel=0`
-    : `https://www.youtube-nocookie.com/embed/live_stream?channel=${esc(ch.channelId)}&autoplay=1&playsinline=1&rel=0`);
+  if (ch.hlsUrl) { renderHls(); return; }
+  if (ch.embedUrl) { renderIframe(ch.embedUrl, "official-embed"); return; }
+  renderIframe(await ytEmbed(), "youtube");
 }
 function playLiveVideo(vid, title, channelTitle) {
   const slot = $("#liveTvSlot"); if (!slot || !vid) return;
@@ -3401,7 +3443,7 @@ function renderTvTab(t) {
       </div>
       <p class="movie-search-status" id="liveTvSearchStatus" aria-live="polite"></p>
     </form>
-    <p class="muted">Official broadcaster streams. Tap a channel and it plays here — no leaving Yobih Movies.</p>
+    <p class="muted">📡 = official broadcaster stream in our player (no YouTube logo). Other channels play via their official YouTube live — Kenyan stations publish no public stream link. Tap and it plays here.</p>
     <div class="chips" id="liveChannels"></div>
     <div id="liveTvSearchResults"></div>
     <div id="liveTvSlot" class="result"></div>
@@ -3422,7 +3464,7 @@ function renderTvTab(t) {
   const drawChannels = list => {
     const box = $("#liveChannels"); if (!box) return;
     box.innerHTML = list.length ? list.map(c =>
-      `<span class="chip liveChannelBtn" data-name="${esc(c.name)}" role="button" tabindex="0">📺 ${esc(c.name)} · ${esc(c.country)}</span>`).join("")
+      `<span class="chip liveChannelBtn" data-name="${esc(c.name)}" role="button" tabindex="0">📺 ${esc(c.name)} · ${esc(c.country)}${c.hlsUrl ? " · 📡 official stream" : ""}</span>`).join("")
       : `<p class="muted">No saved channel matches — tap Search to find live channels online.</p>`;
     box.querySelectorAll(".liveChannelBtn").forEach(chip => {
       const ch = LIVE_CHANNELS.find(c => c.name === chip.dataset.name);

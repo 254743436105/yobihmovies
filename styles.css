@@ -531,3 +531,5 @@ main{max-width:1180px}
  .clx-ctl-btn{width:38px;height:38px}
 }
 @media(prefers-reduced-motion:reduce){.clx-spinner,.refresh-btn.spinning svg{animation:none}.clx-controls{transition:none}}
+
+.live-video{object-fit:contain;background:#000}
