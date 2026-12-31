@@ -321,7 +321,7 @@ function trailerIdFrom(data) {
 /* Native player (Dev's choice 2026-12-31): NO YouTube logo by default.
    Trailers/music video resolve to a direct MP4 via the verified
    /api/download/youtube/mp4 route and play in our own <video>.
-   Extraction is slow cold (~22-30s measured), so it is preloaded on
+   Fast InnerTube extraction is primary (~0.2-0.7s measured 2026-12-31; Junex 22-43s is fallback), still preloaded on
    card view (top cards, staggered, max 2 at once), on hover/touch
    intent, and cached client+server ~25min — a warmed tap is instant.
    YouTube embed is ONLY an explicit user-tapped fallback if native fails. */
@@ -347,28 +347,33 @@ const _nativeCache=new Map(); let _nativeActive=0,_nativeForeground=0; const _na
 function _nativePump(){
   /* Preloads: max 1, and never while a tapped (foreground) video waits —
      preloads were blocking Watch video taps behind 20-40s extractions. */
-  while(_nativeActive<1&&!_nativeForeground&&_nativeQueue.length){
+  while(_nativeActive<3&&!_nativeForeground&&_nativeQueue.length){
     const job=_nativeQueue.shift(); _nativeActive++;
     job().finally(()=>{_nativeActive--; _nativePump();});
   }
 }
-function resolveNativeVideo(vid,foreground){
+function resolveNativeVideo(vid,foreground,force){
+  if(force){ _nativeCache.delete(vid);
+    try{sessionStorage.removeItem("ym-native-"+vid);}catch(e){}
+    const ck="/api/download/youtube/mp4|"+JSON.stringify({url:"https://www.youtube.com/watch?v="+vid});
+    _apiCache.delete(ck); try{localStorage.removeItem("ym-api-"+ck);}catch(e){} }
   if(_nativeCache.has(vid)){ if(foreground&&_nativeQueued.has(vid)) _nativeQueued.get(vid)(); return _nativeCache.get(vid); }
   try{
     const saved=JSON.parse(sessionStorage.getItem("ym-native-"+vid)||"null");
     if(saved&&saved.url&&Date.now()-saved.t<1500000){
-      const j=Promise.resolve(saved.url); _nativeCache.set(vid,j); return j;
+      const j=Promise.resolve(saved); _nativeCache.set(vid,j); return j;
     }
   }catch(e){}
   const run=async(resolve,reject)=>{
       try{
         const data=await junex(E("MP4","/api/download/youtube/mp4",["url"]),
-          {url:"https://www.youtube.com/watch?v="+vid});
-        const url=(data&&(data.downloadUrl||data.url))||
+          {url:"https://www.youtube.com/watch?v="+vid},force?{force:true}:undefined);
+        const url=(data&&(data.videoUrl||data.downloadUrl||data.url))||
           findUrls(data).find(u=>/\.mp4(\?|$)/i.test(u))||"";
         if(!url) throw new Error("no mp4");
-        try{sessionStorage.setItem("ym-native-"+vid,JSON.stringify({url,t:Date.now()}));}catch(e){}
-        resolve(url);
+        const out={url,audioUrl:(data&&data.audioUrl)||"",videoOnly:!!(data&&data.videoOnly)};
+        try{sessionStorage.setItem("ym-native-"+vid,JSON.stringify({...out,t:Date.now()}));}catch(e){}
+        resolve(out);
       }catch(e){ reject(e); }
   };
   const job=new Promise((resolve,reject)=>{
@@ -386,37 +391,68 @@ function prefetchNativeVideo(vid){ if(vid) resolveNativeVideo(vid).catch(()=>{})
 async function mountNativePlayer(box){
   if(!box||box.dataset.mounted) return; box.dataset.mounted="1";
   const vid=box.dataset.vid, title=box.dataset.title||"Video";
-  const status=box.querySelector(".nativeStatus");
-  const btn=box.querySelector(".nativePlayBtn");
-  if(btn) btn.textContent="\u23f3";
+  const gen=String(Date.now())+Math.random(); box.dataset.gen=gen;
+  const posterHtml=box.innerHTML;
   const t0=Date.now();
+  let note="Preparing player";
   const tick=setInterval(()=>{ const sec=Math.round((Date.now()-t0)/1000);
-    if(status) status.textContent="\u23f3 Preparing player\u2026 "+sec+"s (first time only, then instant)";
-    if(sec>=15&&box.dataset.mounted&&!box.querySelector(".nativeFastBtn")&&btn){
+    const status=box.querySelector(".nativeStatus");
+    if(status) status.textContent="\u23f3 "+note+"\u2026 "+sec+"s (first time only, then instant)";
+    const btn=box.querySelector(".nativePlayBtn");
+    if(sec>=8&&box.dataset.gen===gen&&!box.querySelector(".nativeFastBtn")&&btn){
       btn.insertAdjacentHTML("afterend",'<div style="position:absolute;left:0;right:0;bottom:34px;text-align:center"><button type="button" class="nativeFastBtn">\u25b6 Fast player instead</button></div>');
     } },500);
-  try{
-    const url=await resolveNativeVideo(vid,true);
-    clearInterval(tick);
-    box.innerHTML=`<video controls autoplay playsinline preload="auto" src="${esc(url)}"
-      style="width:100%;height:100%;display:block;background:#000"></video>`;
-    const v=box.querySelector("video");
-    v.play().catch(()=>{ v.muted=true; v.play().catch(()=>{}); });
-    v.addEventListener("error",()=>{
-      _nativeCache.delete(vid);
-      try{sessionStorage.removeItem("ym-native-"+vid);}catch(e){}
-      box.innerHTML=`<div style="color:#fff;text-align:center;padding:24px 12px">
-        <p>Player could not start.</p>
-        <button type="button" class="nativeRetryBtn">\u21bb Try again</button>
-        <button type="button" class="nativeFastBtn">\u25b6 Fast player</button></div>`;
-    },{once:true});
-  }catch(e){
-    clearInterval(tick);
-    box.innerHTML=`<div style="color:#fff;text-align:center;padding:24px 12px">
-      <p>Player could not start.</p>
-      <button type="button" class="nativeRetryBtn">\u21bb Try again</button>
-      <button type="button" class="nativeFastBtn">\u25b6 Fast player</button></div>`;
+  const alive=()=>box.dataset.gen===gen&&document.contains(box);
+  /* Auto-retry native up to 3 times (fresh extraction each retry)
+     BEFORE ever showing "Player could not start" — extraction is
+     flaky cold (Dune: Part Three failed first tap, worked on retry). */
+  for(let attempt=1;attempt<=3;attempt++){
+    if(!alive()){ clearInterval(tick); return; }
+    if(attempt>1){ note="Retrying automatically ("+attempt+"/3)";
+      box.innerHTML=posterHtml;
+      const b=box.querySelector(".nativePlayBtn"); if(b) b.textContent="\u23f3"; }
+    try{
+      const media=await resolveNativeVideo(vid,true,attempt>1);
+      const url=typeof media==="string"?media:media.url;
+      if(!alive()){ clearInterval(tick); return; }
+      box.innerHTML=`<video controls autoplay playsinline preload="auto" src="${esc(url)}"
+        style="width:100%;height:100%;display:block;background:#000"></video>`+
+        (media&&media.videoOnly&&media.audioUrl?`<audio preload="auto" src="${esc(media.audioUrl)}" style="display:none"></audio>`:"");
+      const v=box.querySelector("video");
+      const au=box.querySelector("audio");
+      if(au){ /* video-only + audio-only streams: keep them in sync */
+        const sync=()=>{ if(Math.abs(au.currentTime-v.currentTime)>0.35) au.currentTime=v.currentTime; };
+        v.addEventListener("play",()=>{ sync(); au.play().catch(()=>{}); });
+        v.addEventListener("pause",()=>au.pause());
+        v.addEventListener("seeking",sync);
+        v.addEventListener("seeked",()=>{ sync(); if(!v.paused) au.play().catch(()=>{}); });
+        v.addEventListener("timeupdate",sync);
+        v.addEventListener("ratechange",()=>{ au.playbackRate=v.playbackRate; });
+        v.addEventListener("volumechange",()=>{ au.volume=v.volume; au.muted=v.muted; });
+        v.addEventListener("ended",()=>au.pause());
+      }
+      await new Promise((resolve,reject)=>{
+        const to=setTimeout(()=>reject(new Error("video timeout")),25000);
+        v.addEventListener("canplay",()=>{clearTimeout(to);resolve();},{once:true});
+        v.addEventListener("error",()=>{clearTimeout(to);reject(new Error("video error"));},{once:true});
+        v.play().catch(()=>{ v.muted=true; v.play().catch(()=>{}); });
+      });
+      clearInterval(tick);
+      v.addEventListener("error",()=>{
+        if(v.currentTime>2) return; // mid-playback hiccup: leave controls to user
+        _nativeCache.delete(vid);
+        try{sessionStorage.removeItem("ym-native-"+vid);}catch(e){}
+        delete box.dataset.mounted; box.innerHTML=posterHtml; mountNativePlayer(box);
+      },{once:true});
+      return;
+    }catch(e){ /* fall through to next auto-retry */ }
   }
+  clearInterval(tick);
+  if(!alive()) return;
+  box.innerHTML=`<div style="color:#fff;text-align:center;padding:24px 12px">
+    <p>Player could not start.</p>
+    <button type="button" class="nativeRetryBtn">\u21bb Try again</button>
+    <button type="button" class="nativeFastBtn">\u25b6 Fast player</button></div>`;
 }
 document.addEventListener("click",e=>{
   const play=e.target.closest&&e.target.closest(".nativePlayBtn");
@@ -427,7 +463,7 @@ document.addEventListener("click",e=>{
       .replace(/^<p[^>]*>.*?<\/p>/,""); mountNativePlayer(box.querySelector(".native-player")||box);} return; }
   const fast=e.target.closest&&e.target.closest(".nativeFastBtn");
   if(fast){ const box=fast.closest(".native-player");
-    if(box) box.innerHTML=fastEmbedHtml(box.dataset.vid,box.dataset.title); }
+    if(box){ box.dataset.gen="fast"; box.innerHTML=fastEmbedHtml(box.dataset.vid,box.dataset.title); } }
 });
 /* Auto-mount autoplay native players as soon as they enter the page. */
 new MutationObserver(muts=>{
@@ -606,8 +642,8 @@ function renderResult(el, data) {
   // Prefetch trailer IDs for visible title cards so tap plays instantly.
   const posterImgs=[...el.querySelectorAll(".poster-wrap img")].slice(0,12);
   posterImgs.forEach((im,i)=>{ if(i<3){im.loading="eager"; im.fetchPriority="high";} });
-  const cards=[...el.querySelectorAll(".autoTrailerCard")].slice(0,3);
-  const warm=()=>cards.forEach((c,i)=>setTimeout(()=>prefetchTrailer(+c.dataset.save),i*1500));
+  const cards=[...el.querySelectorAll(".autoTrailerCard")].slice(0,4);
+  const warm=()=>cards.forEach((c,i)=>setTimeout(()=>prefetchTrailer(+c.dataset.save),i*1200));
   if("requestIdleCallback" in window) requestIdleCallback(warm,{timeout:1500}); else setTimeout(warm,300);
 }
 
@@ -769,6 +805,10 @@ function normalizeSong(raw) {
 const normalizeSongs = data => songList(data).map(normalizeSong).filter(s => s.title);
 
 function audioUrlFrom(data) {
+  if (data && typeof data === "object") {
+    const direct = data.audioUrl || data.downloadUrl || data.url || "";
+    if (/^https?:\/\//.test(direct)) return direct;
+  }
   if (typeof data === "string") {
     if (data.startsWith("data:audio/")) return data; // binary MP3 via proxy
     if (/^https?:\/\//.test(data.trim())) return data.trim();
