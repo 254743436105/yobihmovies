@@ -263,7 +263,7 @@ async function _junexRaw(ep, values) {
     }
   });
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), path.startsWith("/api/sports/") ? 30000 : 60000);
+  const timer = setTimeout(() => ctrl.abort(), path==="/api/download/youtube/mp4" ? 115000 : path.startsWith("/api/sports/") ? 30000 : 60000);
   let res;
   try {
     // Always POST: the live proxy only accepts POST for lookups (GET returns
