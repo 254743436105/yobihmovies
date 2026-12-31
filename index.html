@@ -27,9 +27,10 @@ window.__ymEarly={};try{window.__ymEarly["/api/movie/trending|{}"]=fetch("/api/p
     <div><h1>YOBIH<span>MOVIES</span></h1><p>Stream • Download • Enjoy</p><p class="brand-dev">Yobih Developer</p></div>
   </div>
   <div class="top-actions">
+    <button id="refreshBtn" class="icon-btn refresh-btn" type="button" aria-label="Refresh app" title="Refresh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
     <button id="topSearch" class="icon-btn" type="button" aria-label="Search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
     <button id="topBell" class="icon-btn" type="button" aria-label="Notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 16v-5a6 6 0 1 0-12 0v5l-2 3h16l-2-3ZM10 21a2 2 0 0 0 4 0"/></svg><span id="bellBadge" class="badge hidden">0</span></button>
-    <button id="premiumBtn" class="premium-pill" type="button" aria-label="Premium">♛ Go Premium</button>
+    <button id="premiumBtn" class="premium-pill" type="button" aria-label="Premium">♛ Premium</button>
     <button id="profileBtn" class="profile-btn" type="button" aria-label="Profile">Y<span class="presence"></span></button>
   </div>
   <a id="downloadAppBtn" class="download-app-pill" href="/Yobih-Movies.apk" download="Yobih-Movies.apk" aria-label="Download the Yobih Movies Android app">⬇ Download App</a>
@@ -40,9 +41,10 @@ window.__ymEarly={};try{window.__ymEarly["/api/movie/trending|{}"]=fetch("/api/p
   <button id="installBtn" type="button">Install app</button>
   <button id="installClose" type="button" class="ghost" aria-label="Close">✕</button>
 </section>
-<button id="premiumBanner" type="button" aria-label="Pay for Premium to watch and download full Classics and Local Creators movies" style="display:block;width:calc(100% - 24px);margin:10px auto 2px;padding:13px 16px;border:1px solid #e8d44d;border-radius:14px;background:linear-gradient(135deg,#3a2f00,#7a5c00 55%,#b8860b);color:#fff8dc;font:inherit;text-align:left;cursor:pointer;box-shadow:0 4px 18px rgba(232,212,77,.25)">
-  <span style="display:block;font-size:17px;font-weight:800">👑 To watch full movies and download full movies, please pay for Premium</span>
-  <span style="display:block;margin-top:4px;font-size:14px;opacity:.95">Premium: watch &amp; download full Classics + Local Creators movies in full. Tap here to join Premium ›</span>
+<button id="premiumBanner" class="premium-banner" type="button" aria-label="Premium is required for Hollywood and Bollywood trailers and downloads. Join Premium">
+  <span class="premium-banner-icon" aria-hidden="true">♛</span>
+  <span class="premium-banner-copy"><strong>Premium required</strong><small>Hollywood &amp; Bollywood trailers + downloads · Classics &amp; Creators play full free</small></span>
+  <span class="premium-banner-join">Join ›</span>
 </button>
 <main>
   <section id="view-main"><div class="hero"><h2>🎬 Movies</h2><p class="muted">Loading movies…</p></div><div class="cards"><div class="item skel"></div><div class="item skel"></div><div class="item skel"></div><div class="item skel"></div><div class="item skel"></div><div class="item skel"></div></div></section>

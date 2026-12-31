@@ -54,6 +54,27 @@ create table if not exists creator_movies (
 );
 create index if not exists creators_status_idx on creator_movies (status, created_at desc);
 
+-- M-Pesa STK Push (Daraja) Premium payments. The backend also creates this
+-- table automatically on first use, so re-running this file is optional.
+create table if not exists stk_payments (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references users(id) on delete cascade,
+  phone text not null,
+  amount_kes numeric not null,
+  premium_days int not null default 30,
+  merchant_request_id text not null default '',
+  checkout_request_id text unique not null,
+  mpesa_receipt text not null default '',
+  status text not null default 'pending'
+    check (status in ('pending','paid','failed','cancelled')),
+  result_code int,
+  result_desc text not null default '',
+  last_checked_at timestamptz,
+  created_at timestamptz not null default now(),
+  completed_at timestamptz
+);
+create index if not exists stk_user_idx on stk_payments (user_id, created_at desc);
+
 create table if not exists login_attempts (
   id bigint generated always as identity primary key,
   identifier text not null,

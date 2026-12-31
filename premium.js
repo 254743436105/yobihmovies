@@ -5,6 +5,7 @@
   "use strict";
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   let me = null, settings = null, myClaims = [], backendDown = "";
+  let premiumCheckedAt = 0, premiumCheckJob = null, gateOpen = false;
 
   async function api(path, opts) {
     const res = await fetch(path, {
@@ -23,12 +24,87 @@
     try {
       const [a, b] = await Promise.all([api("/api/auth/me"), api("/api/settings")]);
       me = a.user; settings = b.settings; backendDown = "";
+      premiumCheckedAt = Date.now(); updatePremiumChrome();
       if (me) { try { myClaims = (await api("/api/claims")).claims || []; } catch { myClaims = []; } }
     } catch (e) {
       backendDown = e.message;
       me = null;
       settings = settings || { till_number: "", till_name: "", premium_price_kes: "", premium_days: "30" };
     }
+  }
+
+  function updatePremiumChrome() {
+    const active = !!(me && me.premium);
+    const banner = document.querySelector("#premiumBanner");
+    if (banner) {
+      banner.classList.toggle("is-active", active);
+      banner.setAttribute("aria-label", active
+        ? "Premium active. Hollywood and Bollywood trailers and downloads are unlocked"
+        : "Premium is required for Hollywood and Bollywood trailers and downloads. Join Premium");
+      const copy = banner.querySelector(".premium-banner-copy");
+      const join = banner.querySelector(".premium-banner-join");
+      if (copy) copy.innerHTML = active
+        ? "<strong>Premium active</strong><small>Hollywood &amp; Bollywood trailers + downloads unlocked</small>"
+        : "<strong>Premium required</strong><small>Hollywood &amp; Bollywood trailers + downloads · Classics &amp; Creators play full free</small>";
+      if (join) join.textContent = active ? "Active ✓" : "Join ›";
+    }
+    const pill = document.querySelector("#premiumBtn");
+    if (pill) pill.textContent = active ? "♛ Premium ✓" : "♛ Premium";
+  }
+
+  async function refreshPremiumState(force) {
+    if (!force && Date.now() - premiumCheckedAt < 30000) return me;
+    if (premiumCheckJob) return premiumCheckJob;
+    premiumCheckJob = (async () => {
+      try {
+        const a = await api("/api/auth/me");
+        me = a.user; backendDown = "";
+      } catch (e) {
+        backendDown = e.message;
+        // Fail closed for gated Movies/TV actions if Premium cannot be verified.
+        me = null;
+      }
+      premiumCheckedAt = Date.now();
+      updatePremiumChrome();
+      return me;
+    })();
+    try { return await premiumCheckJob; } finally { premiumCheckJob = null; }
+  }
+
+  function showPremiumGate(action) {
+    if (gateOpen) return;
+    gateOpen = true;
+    const what = action === "download" ? "download this Hollywood/Bollywood title"
+      : "watch this Hollywood/Bollywood trailer";
+    const backdrop = document.createElement("div");
+    backdrop.className = "premium-gate-backdrop";
+    backdrop.setAttribute("role", "dialog");
+    backdrop.setAttribute("aria-modal", "true");
+    backdrop.setAttribute("aria-label", "Premium required");
+    backdrop.innerHTML = `<div class="premium-gate">
+      <div class="premium-gate-crown" aria-hidden="true">♛</div>
+      <h2>Premium required</h2>
+      <p>Join Premium to ${esc(what)}. Movies &amp; TV trailers and downloads are Premium-only.</p>
+      <p class="premium-gate-note">Honest scope: Hollywood/Bollywood titles here are trailers/details, not full latest films.
+      Classics, Local Creators and Free Films play in full free.</p>
+      <div class="premium-gate-actions">
+        <button type="button" class="premium-gate-join">${me ? "Join Premium" : "Log in / Join Premium"}</button>
+        <button type="button" class="premium-gate-close">Not now</button>
+      </div>
+    </div>`;
+    document.body.appendChild(backdrop);
+    const close = () => { gateOpen = false; backdrop.remove(); };
+    backdrop.querySelector(".premium-gate-close").onclick = close;
+    backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
+    backdrop.querySelector(".premium-gate-join").onclick = () => { close(); openPremium(); };
+    backdrop.querySelector(".premium-gate-join").focus();
+  }
+
+  async function requirePremium(action) {
+    await refreshPremiumState(false);
+    if (me && me.premium) return true;
+    showPremiumGate(action || "watch");
+    return false;
   }
 
   function tillHtml() {
@@ -47,6 +123,33 @@
         <button type="button" class="premium-btn" id="copyTill">Copy till number</button>
       </div>
       <p>After paying, paste your M-Pesa confirmation code below. Yobih Developer approves it and your Premium switches on.</p>
+    </div>`;
+  }
+
+  // M-Pesa STK Push: member enters phone, Safaricom sends a PIN prompt,
+  // Premium switches on automatically when payment succeeds. Shown only
+  // when Daraja is configured on the server (settings.stk_enabled).
+  function stkHtml() {
+    const s = settings || {};
+    if (!s.stk_enabled) return "";
+    if (!s.premium_price_kes) {
+      return `<div class="till-box"><strong>M-Pesa prompt is almost ready.</strong>
+        <p>Yobih Developer must set the Premium price in the admin panel first.</p></div>`;
+    }
+    if (!me) {
+      return `<div class="till-box"><p style="margin:0">Pay <strong>KES ${esc(s.premium_price_kes)}</strong>
+        for ${esc(s.premium_days || "30")} days of Premium with an M-Pesa prompt on your phone.
+        Log in or create an account first.</p></div>`;
+    }
+    return `<div class="till-box">
+      <p style="margin:0">Pay <strong>KES ${esc(s.premium_price_kes)}</strong> for ${esc(s.premium_days || "30")} days
+      of Premium. We send an M-Pesa prompt to your phone — enter your PIN and Premium switches on automatically.</p>
+      <form class="premium-form" id="stkForm" style="margin-top:10px">
+        <input id="stkPhone" placeholder="M-Pesa number, e.g. 0712345678" autocomplete="tel"
+          inputmode="tel" value="${esc(me.phone || "")}" required>
+        <button type="submit" id="stkSubmit">📲 Send M-Pesa prompt</button>
+        <p id="stkStatus"></p>
+      </form>
     </div>`;
   }
 
@@ -72,8 +175,11 @@
     main.innerHTML = `<div class="premium-wrap">
       <div class="premium-card">
         <h2>👑 Yobih Movies Premium</h2>
-        <p>Premium members watch <strong>full movies</strong> in <strong>Classics (500 films)</strong> and
-        <strong>Local Creators</strong> — complete films, not trailers — plus downloads and every Yobih Developer tool.</p>
+        <p><strong>Premium is required</strong> to watch trailers and download Hollywood &amp; Bollywood
+        Movies/TV titles on Yobih Movies.</p>
+        <p class="muted">Those catalogue titles are trailers/details — Premium does not unlock full latest
+        Hollywood/Bollywood films. <strong>Classics (500 films), Local Creators and Free Films play in full free</strong>,
+        with their downloads where the licence allows.</p>
         <p class="muted">Yobih Developer · Stream • Download • Enjoy</p>
         ${backendDown ? `<p class="err">${esc(backendDown)}</p>` : ""}
         ${me ? `<p>Signed in as <strong>${esc(me.name || me.phone)}</strong> (${esc(me.phone)}) ${premiumBadge}</p>
@@ -92,14 +198,18 @@
       </div>
       <div class="premium-card">
         <h3>Pay for Premium</h3>
-        ${tillHtml()}
+        ${stkHtml()}
+        ${settings && settings.stk_enabled && settings.premium_price_kes
+          ? `<details style="margin-top:12px"><summary>Or pay the till manually instead</summary>
+               <div style="margin-top:10px">${tillHtml()}</div></details>`
+          : tillHtml()}
         ${me ? `<form class="premium-form" id="claimForm">
             <input id="claimCode" placeholder="M-Pesa confirmation code, e.g. QK12ABC345" required>
             <input id="claimAmount" type="number" min="1" placeholder="Amount paid (KES)">
             <button type="submit">Send payment code for approval</button>
             <p id="claimStatus"></p>
           </form>${claimsHtml()}`
-        : `<p>Log in or create an account first, then send your M-Pesa code here for approval.</p>`}
+        : `<p>Log in or create an account first, then pay here.</p>`}
       </div>
     </div>`;
 
@@ -109,7 +219,7 @@
       catch { copy.textContent = settings.till_number; }
     };
     const logout = document.querySelector("#logoutBtn");
-    if (logout) logout.onclick = async () => { await api("/api/auth/logout", { method: "POST" }); me = null; renderPremium(); };
+    if (logout) logout.onclick = async () => { await api("/api/auth/logout", { method: "POST" }); me = null; premiumCheckedAt = Date.now(); updatePremiumChrome(); renderPremium(); };
 
     let mode = "login";
     const nameInput = document.querySelector("#authName");
@@ -136,7 +246,7 @@
             password: document.querySelector("#authPassword").value,
           },
         });
-        me = data.user;
+        me = data.user; premiumCheckedAt = Date.now(); updatePremiumChrome();
         renderPremium();
       } catch (err) { status.textContent = err.message; status.className = "err"; }
     };
@@ -155,6 +265,53 @@
         setTimeout(renderPremium, 1200);
       } catch (err) { status.textContent = err.message; status.className = "err"; }
     };
+    const stkForm = document.querySelector("#stkForm");
+    if (stkForm) stkForm.onsubmit = async (e) => {
+      e.preventDefault();
+      const status = document.querySelector("#stkStatus");
+      const submit = document.querySelector("#stkSubmit");
+      status.textContent = "Sending prompt to your phone…"; status.className = "";
+      submit.disabled = true;
+      try {
+        const data = await api("/api/payments/stk", { method: "POST", body: {
+          phone: document.querySelector("#stkPhone").value,
+        }});
+        status.textContent = "📲 " + (data.message || "Check your phone and enter your M-Pesa PIN.");
+        // Poll until Safaricom confirms (callback) or the prompt fails/times out.
+        const started = Date.now();
+        const poll = async () => {
+          try {
+            const s = await api("/api/payments/status?id=" + encodeURIComponent(data.paymentId));
+            const p = s.payment || {};
+            if (p.status === "paid") {
+              status.textContent = "✅ Payment received" + (p.receipt ? " (" + p.receipt + ")" : "") +
+                ". Premium is now ON. Enjoy full movies!";
+              status.className = "ok";
+              setTimeout(renderPremium, 1500);
+              return;
+            }
+            if (p.status === "failed" || p.status === "cancelled") {
+              status.textContent = p.status === "cancelled"
+                ? "Prompt cancelled. Tap Send M-Pesa prompt to try again."
+                : (p.message || "Payment did not go through. Please try again.");
+              status.className = "err";
+              submit.disabled = false;
+              return;
+            }
+          } catch { /* keep polling */ }
+          if (Date.now() - started > 150000) {
+            status.textContent = "Still waiting for M-Pesa. If you entered your PIN, Premium will switch on shortly — refresh this page.";
+            submit.disabled = false;
+            return;
+          }
+          setTimeout(poll, 3000);
+        };
+        setTimeout(poll, 3000);
+      } catch (err) {
+        status.textContent = err.message; status.className = "err";
+        submit.disabled = false;
+      }
+    };
   }
 
   /* --- Local Creators: server-backed list + submission for approval --- */
@@ -171,7 +328,7 @@
     const player = playing && typeof creatorPlayerHtml === "function"
       ? creatorPlayerHtml({ title: playing.title, url: playing.url }) : "";
     main.innerHTML = `<div class="hero"><h2>🎬 Local Creators</h2>
-      <p class="muted">Full movies from local creators, uploaded by their owners and approved by Yobih Developer. These play in full, not trailers.</p>
+      <p class="muted">Full movies from local creators, uploaded by their owners and approved by Yobih Developer. These play in full free — no Premium needed.</p>
       ${backendDown ? `<p class="err">${esc(backendDown)}</p>` : ""}</div>
       ${playing ? `<div class="classic-now">${player}
         <div class="classic-now-head"><div><h3>${esc(playing.title)}</h3>
@@ -243,4 +400,11 @@
   if (crown) crown.addEventListener("click", openPremium);
   const profile = document.querySelector("#profileBtn");
   if (profile) profile.addEventListener("click", openPremium);
+  window.YobihPremium = {
+    requirePremium,
+    isPremium: async () => { await refreshPremiumState(false); return !!(me && me.premium); },
+    refresh: () => refreshPremiumState(true),
+    open: openPremium,
+  };
+  refreshPremiumState(true).catch(() => {});
 })();

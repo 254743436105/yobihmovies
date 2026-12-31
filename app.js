@@ -330,6 +330,19 @@ function youtubeEmbedHtml(vid,title,autoplay){
         referrerpolicy="strict-origin-when-cross-origin"
         style="width:100%;height:100%;border:0;display:block"></iframe></div>`;
 }
+/* Premium gate: Hollywood/Bollywood Movies & TV trailers + downloads are
+   Premium-only. Classics, Local Creators and Free Films stay free in full. */
+async function premiumGate(action) {
+  if (window.YobihPremium && window.YobihPremium.requirePremium)
+    return window.YobihPremium.requirePremium(action);
+  notice("Premium is required for Hollywood/Bollywood trailers and downloads.");
+  const b = document.querySelector("#premiumBtn"); if (b) b.click();
+  return false;
+}
+function premiumLockedTrailerHtml(vid, title) {
+  return `<div class="premium-locked"><button type="button" class="premiumTrailerBtn" data-vid="${esc(vid)}" data-title="${esc(title || "Trailer")}">♛ Premium — Watch trailer</button>
+    <p class="muted">Premium required for Hollywood/Bollywood trailers. Classics &amp; Creators play full free.</p></div>`;
+}
 const trailerCache = new Map();
 function trailerKey(item,title){ return String(((item&&item.mediaType)||"")+"-"+((item&&item.id)||title||"")).toLowerCase(); }
 function resolveTrailer(item,title){
@@ -356,12 +369,24 @@ function resolveTrailer(item,title){
 }
 function prefetchTrailer(idx){
   const entry=saveRegistry[idx]; if(!entry) return;
+  if (window.YobihPremium && window.YobihPremium.isPremium) {
+    window.YobihPremium.isPremium().then(ok => { if (ok) prefetchTrailerNow(idx); }).catch(()=>{});
+    return;
+  }
+  prefetchTrailerNow(idx);
+}
+function prefetchTrailerNow(idx){
+  const entry=saveRegistry[idx]; if(!entry) return;
   const key=trailerKey(entry.item,entry.title);
   try{ const saved=sessionStorage.getItem("ym-trailer-"+key); if(saved&&!trailerCache.has(key)) trailerCache.set(key,Promise.resolve(saved)); }catch(e){}
   resolveTrailer(entry.item,entry.title).catch(()=>{});
 }
 function mediaHtml(url) {
   const ytId = youtubeIdFrom(url);
+  if (ytId && (currentTab === "movies" || currentTab === "tv" ||
+      (currentEp && /^\/api\/(movie|tvshow)\//.test(currentEp.path))))
+    return premiumLockedTrailerHtml(ytId, "Trailer") +
+    `<button type="button" class="dlBtn saveUrlBtn" data-url="yobih-video:${esc(ytId)}" data-kind="link">\u2b07 Save trailer to Downloads</button>`;
   if (ytId) return youtubeEmbedHtml(ytId, "Trailer", false) +
     `<button type="button" class="dlBtn saveUrlBtn" data-url="yobih-video:${esc(ytId)}" data-kind="link">\u2b07 Save trailer to Downloads</button>`;
   const u = url.split("?")[0].toLowerCase();
@@ -406,7 +431,7 @@ function cardHtml(item) {
   const looksTitle = !isTrailerItem && title && !item.player && !item.homeTeam &&
     (item.poster || item.backdrop || item.overview || item.mediaType || item.releaseDate ||
      item.release_date || item.premiered || item.first_air_date || item.summary || item.show || item.network);
-  const media = isTrailerItem ? youtubeEmbedHtml(directTrailerId, title || item.name || "Trailer", false)
+  const media = isTrailerItem ? premiumLockedTrailerHtml(directTrailerId, title || item.name || "Trailer")
     : urls.filter(u => !youtubeIdFrom(u)).slice(0, 2).map(mediaHtml).join("");
   const year = String(item.year || item.release_date || item.releaseDate || item.first_air_date || item.premiered || "").slice(0,4);
   const favs = (()=>{try{return JSON.parse(localStorage.getItem("yobih_favs_v1")||"[]")}catch(e){return[]}})();
@@ -415,10 +440,11 @@ function cardHtml(item) {
     <div class="poster-wrap">${img ? `<img src="${esc(img)}" alt="" width="185" height="278" loading="lazy" decoding="async" fetchpriority="low">` : `<div class="poster-fallback">${esc(title.slice(0,2).toUpperCase())}</div>`}
       <button type="button" class="poster-icon favBtn${isFav?" fav-on":""}" data-title="${esc(title)}" aria-label="Favourite">${isFav?"♥":"♡"}</button>
       <button type="button" class="poster-icon poster-dl saveCardBtn" data-save="${saveIdx}" aria-label="Download">⬇</button>
-      <button type="button" class="poster-play watchTrailerBtn" data-save="${saveIdx}" aria-label="Play trailer">▶</button>
+      <span class="poster-premium" title="Premium required">♛</span>
+      <button type="button" class="poster-play watchTrailerBtn" data-save="${saveIdx}" aria-label="Premium: play trailer">▶</button>
     </div>
     <h4>${esc(title)}</h4>${(year||item.mediaType) ? `<p class="movie-year">${esc([year,item.mediaType==="tv"?"TV show":item.mediaType==="movie"?"Movie":""].filter(Boolean).join(" · "))}</p>` : ""}
-    <p class="tap-trailer">Tap — trailer plays here</p><div class="trailerSlot"></div></div>`;
+    <p class="tap-trailer">♛ Premium — trailer + download</p><div class="trailerSlot"></div></div>`;
   const sportsCard = !!(item.sport || (home && away) || (item.league && item.country) ||
     item.snippet || item.badge || item.leagueSlug || item.player || item.strPlayer ||
     item.strTeam || item.strEvent || (item.team && (item.name || item.position)) ||
@@ -438,7 +464,7 @@ function renderResult(el, data) {
       ...(Array.isArray(data.teasers) ? data.teasers : [])]
       .map(t => ({ id: trailerIdFrom(t), name: t.name || t.type || "Trailer" }))
       .filter((t, i, a) => t.id && a.findIndex(x => x.id === t.id) === i).slice(0, 8);
-    html += `<div class="trailerPlayerWrap">${youtubeEmbedHtml(trailerId, data.title || "Trailer", true)}
+    html += `<div class="trailerPlayerWrap">${premiumLockedTrailerHtml(trailerId, data.title || "Trailer")}
       ${choices.length > 1 ? `<div class="chips">${choices.map((c, i) =>
         `<button type="button" class="chip trailerChoiceBtn${i === 0 ? " active" : ""}" data-vid="${esc(c.id)}" data-title="${esc(c.name)}">${esc(c.name)}</button>`).join("")}</div>` : ""}
       </div>`;
@@ -2581,9 +2607,8 @@ function classicCard(c) {
       <span class="clx-fallback">${esc(c.title)}</span>
       <img src="${esc(classicPosterUrl(c))}" alt="" loading="lazy" decoding="async" onerror="this.remove()">
       <span class="clx-shade"></span>
-      <span class="clx-badge">FULL · FREE</span>
-      ${c.hdFile ? `<span class="clx-hd">HD</span>` : `<span class="clx-hd clx-sd">${esc(c.quality)}</span>`}
-      <span class="clx-year">${c.year}</span>
+      <span class="clx-badge">FULL</span>
+      <span class="clx-hd">${c.hdFile ? "HD" : esc(c.quality)}</span>
       <span class="clx-play">▶</span>
     </button>
     <div class="clx-body">
@@ -2616,7 +2641,7 @@ function renderClassicsTab() {
   const yearMin = Math.min(...CLASSICS.map(c => c.year)), yearMax = Math.max(...CLASSICS.map(c => c.year));
   const p = classicsPlaying;
   const curMb = p ? classicSizeMb(p, classicsQuality) : 0;
-  $("#view-main").innerHTML = `<section class="clx-hero">
+  $("#view-main").innerHTML = `${p ? "" : `<section class="clx-hero">
       <img class="clx-hero-bg" src="${esc(classicPosterUrl(feat))}" alt="" decoding="async" onerror="this.remove()">
       <div class="clx-hero-shade"></div>
       <div class="clx-hero-body">
@@ -2627,6 +2652,7 @@ function renderClassicsTab() {
         <div class="clx-hero-actions">
           <button type="button" class="clx-hero-play" data-play="${esc(feat.id)}">▶ Play featured</button>
           <button type="button" class="clx-hero-ghost" id="classicsSurprise">🎲 Surprise me</button>
+          <button type="button" class="clx-hero-ghost" id="classicsFreeFilms">🍿 Free Films</button>
         </div>
         <div class="clx-stats">
           <span><strong>${CLASSICS.length}</strong> full films</span>
@@ -2639,41 +2665,45 @@ function renderClassicsTab() {
     ${!q && classicsGenre === "All" && classicsDecade === "All" ? `<div class="clx-section-head"><h3>⭐ Yobih Picks</h3><span>Start here</span></div>
     <div class="clx-rail">${picks.map(c => `<button type="button" class="clx-rail-card" data-play="${esc(c.id)}" aria-label="Play ${esc(c.title)} full">
       <span class="clx-rail-poster"><span class="clx-fallback">${esc(c.title)}</span><img src="${esc(classicPosterUrl(c))}" alt="" loading="lazy" decoding="async" onerror="this.remove()"><span class="clx-play">▶</span></span>
-      <strong>${esc(c.title)}</strong><small>${c.year} · ${esc(c.genre)}</small></button>`).join("")}</div>` : ""}
-    ${p ? `<div class="classic-player" id="classicPlayer">
+      <strong>${esc(c.title)}</strong><small>${c.year} · ${esc(c.genre)}</small></button>`).join("")}</div>` : ""}`}
+    ${p ? `<section class="classic-player clx-theater" id="classicPlayer">
       ${classicsMode === "embed"
-        ? `<iframe class="classic-embed" src="${esc(classicEmbedUrl(p))}" title="${esc(p.title)} — Archive player"
-             allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe>`
-        : `<div class="classic-video-wrap">
-             <video key="${classicsNonce}" controls autoplay playsinline preload="auto"
+        ? `<div class="classic-video-wrap"><iframe class="classic-embed" src="${esc(classicEmbedUrl(p))}" title="${esc(p.title)} — Archive player"
+             allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe></div>`
+        : `<div class="classic-video-wrap" id="classicWrap">
+             <video key="${classicsNonce}" autoplay playsinline preload="auto"
                poster="${esc(classicPosterUrl(p))}" src="${esc(classicStreamUrl(p, classicsQuality))}"></video>
-             <div class="classic-buffering" id="classicBuffering">
-               <p><strong>Loading ${esc(p.title)}…</strong> <span id="classicBufPct"></span></p>
-               <div class="classic-bar"><div id="classicBarFill"></div></div>
-               <p class="muted"><span id="classicBufWait"></span><span id="classicBufTry"></span>
-               On 4G this can take a moment — please wait, the movie plays in full.</p>
+             <div class="clx-spin hidden" id="classicBuffering" role="status" aria-label="Buffering">
+               <span class="clx-spinner"></span><span id="classicBufPct"></span>
+               <span class="hidden"><span id="classicBufWait"></span><span id="classicBufTry"></span><span id="classicBarFill"></span></span>
+             </div>
+             <div class="clx-controls" id="classicControls">
+               <div class="clx-ctl-top"><span class="clx-ctl-title">${esc(p.title)} (${p.year})</span>
+                 <button type="button" class="clx-ctl-btn" id="classicCloseTop" aria-label="Close player">✕</button></div>
+               <div class="clx-ctl-bottom">
+                 <button type="button" class="clx-ctl-btn clx-ctl-play" id="classicPlayBtn" aria-label="Play or pause">❚❚</button>
+                 <span class="clx-ctl-time" id="classicTime">0:00 / 0:00</span>
+                 <input type="range" class="clx-seek" id="classicSeek" min="0" max="1000" value="0" aria-label="Seek">
+                 <button type="button" class="clx-ctl-btn" id="classicMuteBtn" aria-label="Mute or unmute">🔊</button>
+                 <button type="button" class="clx-ctl-btn" id="classicFsBtn" aria-label="Fullscreen">⛶</button>
+               </div>
              </div>
            </div>`}
       <div class="classic-player-info"><div>
         <h3>${esc(p.title)} (${p.year})</h3>
         <p class="muted">${esc(p.genre)} · ${classicsMode === "embed" ? "Archive player" : (classicsQuality === "hd" ? "HD" : esc(p.quality))} · ~${curMb} MB · ${esc(p.license)} · plays in full, not a trailer</p>
-        <p>${esc(p.blurb)}</p>
         ${classicsNote ? `<p class="classic-note">${esc(classicsNote)}</p>` : ""}</div>
-        <button type="button" class="ghost" id="classicClose" aria-label="Close player">✕</button></div>
-      ${p.hdFile ? `<div class="chips classic-quality" role="group" aria-label="Video quality">
-        <button type="button" class="chip${classicsMode === "direct" && classicsQuality === "sd" ? " active" : ""}"
-          id="classicSd" aria-pressed="${classicsMode === "direct" && classicsQuality === "sd"}">SD ~${p.sizeMb} MB</button>
-        <button type="button" class="chip${classicsMode === "direct" && classicsQuality === "hd" ? " active" : ""}"
-          id="classicHd" aria-pressed="${classicsMode === "direct" && classicsQuality === "hd"}">HD ~${p.hdSizeMb} MB</button>
-      </div>` : ""}
+        <button type="button" class="ghost" id="classicClose" aria-label="Close player">✕ Close</button></div>
       <div class="classic-actions">
+        ${p.hdFile && classicsMode === "direct" ? `<span class="chips classic-quality" role="group" aria-label="Video quality">
+          <button type="button" class="chip${classicsQuality === "sd" ? " active" : ""}" id="classicSd" aria-pressed="${classicsQuality === "sd"}">SD ~${p.sizeMb} MB</button>
+          <button type="button" class="chip${classicsQuality === "hd" ? " active" : ""}" id="classicHd" aria-pressed="${classicsQuality === "hd"}">HD ~${p.hdSizeMb} MB</button></span>` : ""}
         ${classicsMode === "embed"
           ? `<button type="button" id="classicDirect">↻ Try direct again</button>`
           : `<button type="button" id="classicEmbedBtn">▶ Archive player</button>`}
         <a class="dl" href="${esc(classicStreamUrl(p, classicsQuality))}" target="_blank" rel="noopener noreferrer">⬇ Download MP4 (~${curMb} MB)</a>
-        <button type="button" id="classicSave">⬇ Save to Downloads</button>
-        <a class="dl ghost-link" href="${esc(classicPageUrl(p))}" target="_blank" rel="noopener noreferrer">Archive.org</a>
-      </div></div>` : ""}
+        <button type="button" id="classicSave">🔖 Save to Downloads</button>
+      </div></section>` : ""}
     <div class="clx-toolbar">
       <label class="clx-search"><span>🔍</span><input id="classicsSearch" type="search" aria-label="Search classics"
         placeholder="Search title, year or genre…" value="${esc(classicsQuery)}">
@@ -2714,11 +2744,12 @@ function renderClassicsTab() {
     classicsDecade = ch.dataset.decade === "All" ? "All" : Number(ch.dataset.decade);
     classicsShown = 24; renderClassicsTab(); });
   const surprise = $("#classicsSurprise");
+  const ffBtn=$("#classicsFreeFilms"); if(ffBtn) ffBtn.onclick=()=>showTab("freefilms");
   if (surprise) surprise.onclick = () => {
     classicsPlaying = CLASSICS[Math.floor(Math.random() * CLASSICS.length)];
     classicsQuality = "sd"; classicsMode = "direct"; classicsAttempt = 0;
     classicsResumeAt = 0; classicsNote = ""; classicsNonce++;
-    renderClassicsTab(); window.scrollTo({ top:0, behavior:"smooth" }); };
+    renderClassicsTab(); const cp = $("#classicPlayer"); if (cp) cp.scrollIntoView({ behavior:"smooth", block:"start" }); };
   const moreBtn = $("#classicsMore");
   if (moreBtn) moreBtn.onclick = () => { classicsShown += 24; renderClassicsTab(); };
   $("#view-main").querySelectorAll("[data-play],[data-play-card]").forEach(b => {
@@ -2740,7 +2771,7 @@ function renderClassicsTab() {
     classicsPlaying = CLASSICS.find(c => c.id === (b.dataset.play || b.dataset.playCard));
     classicsQuality = "sd"; classicsMode = "direct"; classicsAttempt = 0;
     classicsResumeAt = 0; classicsNote = ""; classicsNonce++;
-    renderClassicsTab(); window.scrollTo({ top:0, behavior:"smooth" }); });
+    renderClassicsTab(); const cp = $("#classicPlayer"); if (cp) cp.scrollIntoView({ behavior:"smooth", block:"start" }); });
   $("#view-main").querySelectorAll("[data-save-classic]").forEach(b => b.onclick = () =>
     saveClassic(CLASSICS.find(c => c.id === b.dataset.saveClassic)));
   if (p) {
@@ -2757,12 +2788,73 @@ function renderClassicsTab() {
     const video = $("#classicPlayer video");
     if (video) {
       const pr = video.play && video.play(); if (pr && pr.catch) pr.catch(() => {});
+      /* Clean theater controls: bottom bar only, auto-hides while playing.
+         Nothing sits in the middle of the movie. */
+      const wrap = $("#classicWrap"), ctl = $("#classicControls"),
+            playBtn = $("#classicPlayBtn"), seek = $("#classicSeek"),
+            timeEl = $("#classicTime"), muteBtn = $("#classicMuteBtn"),
+            fsBtn = $("#classicFsBtn"), closeTop = $("#classicCloseTop");
+      const fmtT = s => { if (!isFinite(s) || s < 0) s = 0; s = Math.floor(s);
+        const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+        return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0"); };
+      let ctlTimer = null;
+      const showCtl = () => { if (!ctl) return; ctl.classList.remove("ctl-hidden");
+        if (ctlTimer) clearTimeout(ctlTimer);
+        ctlTimer = setTimeout(() => { if (!video.paused) ctl.classList.add("ctl-hidden"); }, 2600); };
+      const syncCtl = () => {
+        if (playBtn) playBtn.textContent = video.paused ? "▶" : "❚❚";
+        if (muteBtn) muteBtn.textContent = video.muted || video.volume === 0 ? "🔇" : "🔊";
+        if (timeEl) timeEl.textContent = fmtT(video.currentTime) + " / " + fmtT(video.duration);
+        if (seek && video.duration && document.activeElement !== seek)
+          seek.value = Math.round(video.currentTime / video.duration * 1000);
+      };
+      if (playBtn) playBtn.onclick = e => { e.stopPropagation();
+        if (video.paused) video.play().catch(() => {}); else video.pause(); showCtl(); };
+      if (muteBtn) muteBtn.onclick = e => { e.stopPropagation();
+        video.muted = !video.muted; syncCtl(); showCtl(); };
+      if (closeTop) closeTop.onclick = e => { e.stopPropagation();
+        classicsClearTimers(); classicsPlaying = null; classicsNote = ""; renderClassicsTab(); };
+      if (fsBtn) fsBtn.onclick = async e => { e.stopPropagation();
+        try {
+          if (document.fullscreenElement) await document.exitFullscreen();
+          else if (wrap && wrap.requestFullscreen) { await wrap.requestFullscreen();
+            if (screen.orientation && screen.orientation.lock)
+              screen.orientation.lock("landscape").catch(() => {}); }
+          else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
+        } catch (err) { if (video.webkitEnterFullscreen) video.webkitEnterFullscreen(); }
+        showCtl(); };
+      if (seek) {
+        seek.addEventListener("input", () => { if (video.duration)
+          timeEl.textContent = fmtT(seek.value / 1000 * video.duration) + " / " + fmtT(video.duration); });
+        seek.addEventListener("change", () => { if (video.duration)
+          video.currentTime = seek.value / 1000 * video.duration; showCtl(); });
+        seek.addEventListener("click", e => e.stopPropagation());
+      }
+      let lastTap = 0, lastTapX = 0;
+      video.addEventListener("click", e => {
+        const now = Date.now(), r = video.getBoundingClientRect(), x = (e.clientX - r.left) / r.width;
+        if (now - lastTap < 320 && Math.abs(x - lastTapX) < .35) {
+          video.currentTime = Math.max(0, Math.min(video.duration || 1e9,
+            video.currentTime + (x < .4 ? -10 : x > .6 ? 10 : 0)));
+          lastTap = 0; showCtl(); return;
+        }
+        lastTap = now; lastTapX = x;
+        if (video.paused) video.play().catch(() => {}); else video.pause();
+        showCtl();
+      });
+      ["mousemove", "touchstart"].forEach(ev =>
+        wrap && wrap.addEventListener(ev, showCtl, { passive: true }));
+      video.addEventListener("play", () => { syncCtl(); showCtl(); });
+      video.addEventListener("pause", () => { syncCtl(); showCtl(); });
+      video.addEventListener("volumechange", syncCtl);
+      video.addEventListener("loadedmetadata", syncCtl);
+      showCtl(); syncCtl();
       let buffering = true, pct = 0;
       let startedAt = Date.now(), lastProgressAt = Date.now();
       const overlay = $("#classicBuffering");
       const paint = () => {
         if (!overlay) return;
-        overlay.style.display = buffering ? "" : "none";
+        overlay.classList.toggle("hidden", !buffering);
         const pctEl = $("#classicBufPct"), waitEl = $("#classicBufWait"),
               tryEl = $("#classicBufTry"), fill = $("#classicBarFill");
         if (pctEl) pctEl.textContent = pct > 0 ? pct + "%" : "";
@@ -2770,7 +2862,7 @@ function renderClassicsTab() {
         if (waitEl) waitEl.textContent = waited >= 3 ? "Seconds " + waited + "… " : "";
         if (tryEl) tryEl.textContent = classicsAttempt > 0
           ? "Attempt " + (classicsAttempt + 1) + ". " : "";
-        if (fill) fill.style.width = Math.max(pct, 4) + "%";
+        if (fill && fill.style) fill.style.width = Math.max(pct, 4) + "%";
       };
       const updatePct = () => {
         try {
@@ -2787,7 +2879,7 @@ function renderClassicsTab() {
       video.addEventListener("waiting", () => {
         buffering = true; startedAt = Date.now(); lastProgressAt = Date.now(); paint(); });
       video.addEventListener("timeupdate", () => {
-        if (video.currentTime > 0) classicsResumeAt = video.currentTime; });
+        if (video.currentTime > 0) classicsResumeAt = video.currentTime; syncCtl(); });
       video.addEventListener("loadedmetadata", () => {
         if (classicsResumeAt > 5 && video.duration > classicsResumeAt + 5) {
           try { video.currentTime = classicsResumeAt; } catch (e) { /* seek may fail early */ }
@@ -2894,7 +2986,7 @@ function renderCreatorsTab() {
 
 
 /* ---------- Free Films (amodb legal free/public-domain, server key) ---------- */
-let freeFilmsState={status:"idle",items:[],error:"",query:"",playing:null,streamUrl:"",note:"",page:1,totalPages:1};
+let freeFilmsState={status:"idle",items:[],error:"",code:"",query:"",sort:"popularity.desc",playing:null,streams:[],streamIdx:0,streamUrl:"",note:"",page:1,totalPages:1,total:0};
 async function amodbCall(path,params){
   const r=await fetch("/api/amodb",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path,params:params||{}})});
   let data={}; try{data=await r.json();}catch{}
@@ -2904,42 +2996,97 @@ async function amodbCall(path,params){
 async function loadFreeFilms(){
   freeFilmsState.status="loading"; freeFilmsState.error=""; renderFreeFilmsTab();
   try{
-    const params={country:"US",with_copy:"true",page:String(freeFilmsState.page),sort_by:"popularity.desc"};
-    if(freeFilmsState.query) params.query=freeFilmsState.query;
-    const data=await amodbCall("/3/free/movie",params);
+    const params={page:String(freeFilmsState.page),sort_by:freeFilmsState.sort};
+    let data;
+    if(freeFilmsState.query){ params.query=freeFilmsState.query; data=await amodbCall("/3/free/search/movie",params); }
+    else data=await amodbCall("/3/free/movie",params);
     freeFilmsState.items=Array.isArray(data.results)?data.results:[];
-    freeFilmsState.totalPages=data.total_pages||1;
+    freeFilmsState.totalPages=data.total_pages||1; freeFilmsState.total=data.total_results||freeFilmsState.items.length;
     freeFilmsState.status="ready";
   }catch(e){freeFilmsState.status="error";freeFilmsState.error=e.message;freeFilmsState.code=e.code||"";}
   if(currentTab==="freefilms") renderFreeFilmsTab();
 }
+function ffStreamRank(x){
+  const q=parseInt(x.quality)||9999;
+  const typeScore={mp4:0,webm:1,ogg:2,hls:3}[x.type]??9;
+  // Fast on phone data: prefer plain files at 720p or below, then higher.
+  const qScore=q<=720?q:1000+q;
+  return typeScore*100000+qScore;
+}
 async function playFreeFilm(item){
-  freeFilmsState.playing=item; freeFilmsState.streamUrl=""; freeFilmsState.note="Finding a legal stream…"; renderFreeFilmsTab(); window.scrollTo({top:0,behavior:"smooth"});
+  if(!item) return;
+  freeFilmsState.playing=item; freeFilmsState.streams=[]; freeFilmsState.streamIdx=0;
+  freeFilmsState.streamUrl=""; freeFilmsState.note="Finding a legal stream…";
+  renderFreeFilmsTab(); window.scrollTo({top:0,behavior:"smooth"});
   try{
+    // Asked fresh at play time — stream links go stale within hours.
     const data=await amodbCall("/3/movie/"+item.id+"/streams",{});
-    const streams=Array.isArray(data.streams)?data.streams:[];
-    const file=streams.find(x=>["mp4","webm","ogg"].includes(x.type)&&(!x.headers||Object.keys(x.headers).length===0))
-      ||streams.find(x=>x.type==="hls"&&(!x.headers||Object.keys(x.headers).length===0));
-    if(data.pending){freeFilmsState.note="Stream links are being checked — try Play again in a minute.";}
-    else if(file){freeFilmsState.streamUrl=file.url;freeFilmsState.note=(file.quality?file.quality+" · ":"")+(file.license||"Free / public domain")+" · plays in full";}
-    else freeFilmsState.note="No playable stream for this film right now. Try another film.";
+    const lic=data.license||item.license||{};
+    const spdx=lic.license&&(lic.license.spdx_id||lic.license);
+    let streams=(Array.isArray(data.streams)?data.streams:[])
+      .filter(x=>x&&/^https:\/\//.test(x.url||"")&&(!x.headers||Object.keys(x.headers).length===0));
+    const probe=document.createElement("video");
+    const hlsNative=!!probe.canPlayType("application/vnd.apple.mpegurl");
+    streams=streams.filter(x=>x.type!=="hls"||hlsNative).sort((a,b)=>ffStreamRank(a)-ffStreamRank(b));
+    freeFilmsState.streams=streams;
+    if(data.pending&&!streams.length){freeFilmsState.note="Stream links are being checked — tap Play again in a minute.";}
+    else if(streams.length){
+      freeFilmsState.streamUrl=streams[0].url;
+      freeFilmsState.note=[streams[0].quality,streams[0].license||spdx||"Free / public domain",
+        lic.worldwide?"worldwide licence":"licensed for Kenya","plays in full"].filter(Boolean).join(" · ");
+    }
+    else freeFilmsState.note=data.error||"No playable stream for this film right now. Try another film, or play Classics.";
   }catch(e){freeFilmsState.note=e.message;}
   if(currentTab==="freefilms") renderFreeFilmsTab();
+}
+function ffDownloadUrl(item){
+  return "/api/amodb/download?id="+encodeURIComponent(item.id)+
+    "&title="+encodeURIComponent(item.title||item.name||"Free film")+
+    "&year="+encodeURIComponent((item.release_date||"").slice(0,4));
+}
+function ffSaveToLibrary(item){
+  const row=addDownload({kind:"movie",title:(item.title||item.name||"Free film")+" ("+((item.release_date||"").slice(0,4)||"")+")",
+    subtitle:"Free Film · licence-checked for Kenya · plays in full",
+    image:item.poster_path?("https://image.tmdb.org/t/p/w500"+item.poster_path):"",
+    url:ffDownloadUrl(item),sourceUrl:"",quality:"Full film",status:"link",ref:"amodb:"+item.id,
+    meta:"Public domain / Creative Commons · tap Download to save the file to this device"});
+  if(row) notice("Saved to Downloads. Tap Download there to save the file on this device.");
+}
+function ffNextStream(){
+  const st=freeFilmsState;
+  if(st.streamIdx+1<st.streams.length){
+    st.streamIdx++; st.streamUrl=st.streams[st.streamIdx].url;
+    st.note="Trying another copy ("+(st.streamIdx+1)+" of "+st.streams.length+")…";
+  }else{ st.streamUrl=""; st.note="That copy would not play. Try another film, or play Classics in full."; }
+  renderFreeFilmsTab();
 }
 function renderFreeFilmsTab(){
   const st=freeFilmsState, p=st.playing;
   const poster=x=>x.poster_path?("https://image.tmdb.org/t/p/w500"+x.poster_path):"";
   $("#view-main").innerHTML=`<div class="hero"><h2>🍿 Free Films</h2>
-    <p class="muted">Legal free &amp; public-domain movies that play in full — licence-checked, not trailers.</p></div>
+    <p class="muted">Legal free &amp; public-domain movies that play in full — licence-checked for Kenya, not trailers.</p>
+    <div class="row"><button type="button" class="ghost" id="ffBackClassics">🎞️ Classics</button></div></div>
     ${p?`<div class="classic-player"><div class="classic-video-wrap">
       ${st.streamUrl?`<video controls autoplay playsinline preload="metadata" poster="${esc(poster(p))}" src="${esc(st.streamUrl)}"></video>`
         :`<p class="muted" style="padding:18px">${esc(st.note||"Loading…")}</p>`}</div>
       <div class="classic-player-info"><div><h3>${esc(p.title||p.name||"")}</h3>
       <p class="muted">${esc((p.release_date||"").slice(0,4))} ${st.streamUrl?esc(st.note):""}</p>
       <p>${esc(p.overview||"")}</p></div>
-      <button type="button" class="ghost" id="ffClose" aria-label="Close player">✕</button></div></div>`:""}
+      <button type="button" class="ghost" id="ffClose" aria-label="Close player">✕</button></div>
+      <div class="classic-actions">
+        <a class="dl" href="${esc(ffDownloadUrl(p))}" download>⬇ Download to this device</a>
+        <button type="button" id="ffSave">🔖 Save to Downloads</button>
+      </div>
+      <p class="muted">Download saves the full film file to this phone/laptop where the licence allows. HLS-only copies play here but cannot download as one file.</p></div>`:""}
     <div class="row"><input id="ffSearch" type="search" aria-label="Search free films" placeholder="Search free films, e.g. Chaplin" value="${esc(st.query)}">
-    <button type="button" id="ffGo">Search</button></div>
+    <button type="button" id="ffGo">🔍 Search</button>
+    <select id="ffSort" aria-label="Sort free films">
+      <option value="popularity.desc"${st.sort==="popularity.desc"?" selected":""}>Most popular</option>
+      <option value="primary_release_date.desc"${st.sort==="primary_release_date.desc"?" selected":""}>Newest first</option>
+      <option value="primary_release_date.asc"${st.sort==="primary_release_date.asc"?" selected":""}>Oldest first</option>
+      <option value="vote_average.desc"${st.sort==="vote_average.desc"?" selected":""}>Top rated</option>
+    </select></div>
+    ${st.status==="ready"?`<p class="muted">${st.items.length} film(s) shown${st.total?` · ${st.total} licensed for Kenya`:""}</p>`:""}
     ${st.status==="loading"?`<p class="muted">Loading free films…</p>`
      :st.status==="error"?`<div class="dl-empty"><h3>🍿 Free Films coming soon</h3><p class="muted">${esc(st.error)}</p>
         <button type="button" id="ffRetry">Try again</button>
@@ -2951,18 +3098,24 @@ function renderFreeFilmsTab(){
             <span class="classic-badge">FULL · FREE</span><span class="classic-play">▶</span></button>
           <h4>${esc(x.title||x.name||"")}</h4>
           <p>${esc((x.release_date||"").slice(0,4))}${x.vote_average?" · ★ "+Number(x.vote_average).toFixed(1):""}</p>
-          <div class="song-actions"><button type="button" class="playBtn" data-ff="${x.id}">▶ Play full</button></div>
+          <div class="song-actions"><button type="button" class="playBtn" data-ff="${x.id}">▶ Play full</button>
+          <a class="dl" href="${esc(ffDownloadUrl(x))}" download aria-label="Download ${esc(x.title||"")} to this device">⬇ Download</a></div>
         </div>`).join("")}</div>
         ${st.page<st.totalPages?`<div style="text-align:center;margin-top:16px"><button type="button" id="ffMore">Show more films</button></div>`:""}`
-     :`<div class="dl-empty"><h3>No free film found</h3><p class="muted">Try another name.</p></div>`}
-    <p class="muted" style="margin-top:18px">Source: amodb licence-checked free films (public domain / Creative Commons). Films show only where their licence allows.</p>`;
+     :`<div class="dl-empty"><h3>No free film found</h3><p class="muted">Try another name — only films licensed for Kenya show here.</p><button type="button" id="ffClassics2">▶ Play Classics full</button></div>`}
+    <p class="muted" style="margin-top:18px">Licence-checked free films (public domain / Creative Commons), Kenya/worldwide commercial licences only. If Free Films is unavailable, Classics still play in full.</p>`;
   const go=()=>{st.query=$("#ffSearch").value.trim();st.page=1;loadFreeFilms();};
   $("#ffGo").onclick=go;
   $("#ffSearch").onkeydown=e=>{if(e.key==="Enter")go();};
   const retry=$("#ffRetry"); if(retry)retry.onclick=loadFreeFilms;
   const gc=$("#ffClassics"); if(gc)gc.onclick=()=>showTab("classics");
+  const gc2=$("#ffClassics2"); if(gc2)gc2.onclick=()=>showTab("classics");
+  const back=$("#ffBackClassics"); if(back)back.onclick=()=>showTab("classics");
+  const sortEl=$("#ffSort"); if(sortEl)sortEl.onchange=()=>{st.sort=sortEl.value;st.page=1;loadFreeFilms();};
+  const vid=$("#view-main video"); if(vid&&st.streamUrl)vid.onerror=ffNextStream;
+  const ffSave=$("#ffSave"); if(ffSave)ffSave.onclick=()=>ffSaveToLibrary(st.playing);
   const more=$("#ffMore"); if(more)more.onclick=async()=>{st.page++;const keep=st.items;await loadFreeFilms();st.items=keep.concat(st.items);renderFreeFilmsTab();};
-  const close=$("#ffClose"); if(close)close.onclick=()=>{st.playing=null;st.streamUrl="";renderFreeFilmsTab();};
+  const close=$("#ffClose"); if(close)close.onclick=()=>{st.playing=null;st.streamUrl="";st.streams=[];renderFreeFilmsTab();};
   $("#view-main").querySelectorAll("[data-ff]").forEach(b=>b.onclick=()=>playFreeFilm(st.items.find(x=>String(x.id)===b.dataset.ff)));
   if(st.status==="idle") loadFreeFilms();
 }
@@ -3512,6 +3665,7 @@ async function saveCardDownload(idx) {
     : isTv ? "series" : isMovie ? "movie" : "tool";
   const subtitle = [item.year || item.release_date, item.rating || item.vote_average]
     .filter(Boolean).join(" · ");
+  if (kind !== "tool" && !(await premiumGate("download"))) return;
   if (kind === "tool") {
     const url = urls[0] || "";
     addDownload({ kind, title, subtitle, image: img, url, sourceUrl: url,
@@ -3548,6 +3702,7 @@ async function runTrailerDownload(row) {
 }
 async function retryDownload(id) {
   const row = loadDownloads().find(d => d.id === id); if (!row) return;
+  if (["movie","series","drama"].includes(row.kind) && !(await premiumGate("download"))) return;
   updateDownload(id, { status: "downloading", error: "" });
   if (row.kind === "music") {
     try {
@@ -3690,8 +3845,10 @@ function renderDownloads() {
   });
   el.querySelectorAll(".dl-type-select").forEach(sel => sel.onchange = () =>
     updateDownload(sel.dataset.id, { kind: sel.value }));
-  el.querySelectorAll(".playDl").forEach(b => b.onclick = () => {
+  el.querySelectorAll(".playDl").forEach(b => b.onclick = async () => {
     const d = loadDownloads().find(x => x.id === b.dataset.id); if (!d) return;
+    if (["movie","series","drama"].includes(d.kind) && dlPlayingId !== d.id &&
+        !(await premiumGate("watch"))) return;
     if (!isInlinePlayable(d)) {
       if (d.url && youtubeIdFrom(d.url)) { dlPlayingId = d.id; d.url = "yobih-video:" + youtubeIdFrom(d.url); renderDownloads(); return; }
       if (d.url) window.open(d.url, "_blank", "noopener");
@@ -3723,6 +3880,7 @@ function renderDownloads() {
 }
 async function watchTrailer(idx, btn) {
   const entry = saveRegistry[idx]; if (!entry) return;
+  if (!(await premiumGate("watch"))) return;
   const { item, title } = entry;
   document.querySelectorAll("audio,video").forEach(a => { try { a.pause(); } catch(e){} });
   let modal=document.querySelector("#trailerModal");
@@ -3761,15 +3919,28 @@ document.addEventListener("click", e => {
   if (movieCard && !e.target.closest("button,a,iframe,details,input,select,textarea")) {
     watchTrailer(+movieCard.dataset.save, movieCard); return;
   }
+  const lockedBtn = e.target.closest(".premiumTrailerBtn");
+  if (lockedBtn) {
+    premiumGate("watch").then(ok => {
+      if (!ok) return;
+      const locked = lockedBtn.closest(".premium-locked");
+      if (locked) locked.outerHTML = youtubeEmbedHtml(lockedBtn.dataset.vid, lockedBtn.dataset.title, true);
+    });
+    return;
+  }
   const choiceBtn = e.target.closest(".trailerChoiceBtn");
   if (choiceBtn) {
-    const wrap = choiceBtn.closest(".trailerPlayerWrap");
-    if (wrap) {
+    premiumGate("watch").then(ok => {
+      if (!ok) return;
+      const wrap = choiceBtn.closest(".trailerPlayerWrap");
+      if (!wrap) return;
       wrap.querySelectorAll(".trailerChoiceBtn").forEach(b => b.classList.toggle("active", b === choiceBtn));
+      const locked = wrap.querySelector(".premium-locked");
+      if (locked) { locked.outerHTML = youtubeEmbedHtml(choiceBtn.dataset.vid, choiceBtn.dataset.title, true); return; }
       const old = wrap.querySelector(".trailer-embed");
       if (old) old.outerHTML = youtubeEmbedHtml(choiceBtn.dataset.vid, choiceBtn.dataset.title, true)
         .replace(/^<p[^>]*>.*?<\/p>/, "");
-    }
+    });
     return;
   }
   const cardBtn = e.target.closest(".saveCardBtn");
@@ -3777,6 +3948,16 @@ document.addEventListener("click", e => {
   const urlBtn = e.target.closest(".saveUrlBtn");
   if (urlBtn) {
     const url = urlBtn.dataset.url;
+    if (url.startsWith("yobih-video:")) {
+      premiumGate("download").then(ok => { if (ok) saveUrlDownload(url); });
+      return;
+    }
+    saveUrlDownload(url);
+    return;
+  }
+});
+function saveUrlDownload(url) {
+    {
     const ext = (url.split("?")[0].match(/\.([a-z0-9]+)$/i) || [])[1] || "";
     const kind = /\.(mp3|m4a|ogg|wav)$/i.test(url.split("?")[0]) ? "music"
       : /\.(mp4|webm|mov)$/i.test(url.split("?")[0]) ? "movie" : "tool";
@@ -3784,8 +3965,8 @@ document.addEventListener("click", e => {
       url, sourceUrl: url, quality: ext ? ext.toUpperCase() : "Link",
       status: "link", meta: "Yobih Developer link" });
     notice("Saved to Downloads. Open the Downloads tab to play it.");
-  }
-});
+    }
+}
 document.addEventListener("keydown", e => {
   if (e.key !== "Enter" && e.key !== " ") return;
   const mc = e.target.closest && e.target.closest(".autoTrailerCard");
@@ -3793,6 +3974,24 @@ document.addEventListener("keydown", e => {
   const cc = e.target.closest && e.target.closest("[data-play-card]");
   if (cc) { e.preventDefault(); cc.click(); }
 });
+/* Refresh: pull the newest deploy + fresh data, stay on the same tab. */
+const refreshBtn = $("#refreshBtn");
+if (refreshBtn) refreshBtn.onclick = async () => {
+  refreshBtn.classList.add("spinning"); refreshBtn.disabled = true;
+  try { sessionStorage.setItem("yobih_tab", currentTab); } catch (e) {}
+  notice("Refreshing Yobih Movies…");
+  try {
+    if ("serviceWorker" in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg) await reg.update();
+    }
+    if (window.caches) {
+      const keys = await caches.keys();
+      await Promise.all(keys.filter(k => k.startsWith("yobih-movies-")).map(k => caches.delete(k)));
+    }
+  } catch (e) { /* offline etc: plain reload below still runs */ }
+  location.reload();
+};
 $("#topSearch").onclick = () => { showTab("tools"); const i = $("#toolSearch"); if (i) i.focus(); };
 $("#topBell").onclick = () => showTab("downloads");
 /* Persistent Premium banner (index.html, shown every visit): tap opens Premium via crown (premium.js) */
@@ -3802,7 +4001,11 @@ if (premiumBanner) premiumBanner.onclick = () => { const c = $("#premiumBtn"); i
 refreshDlBadges();
 
 
-showTab("movies");
+let startTab = "movies";
+try { const t = sessionStorage.getItem("yobih_tab");
+  if (t && (TABS[t] || ["classics","freefilms","creators","downloads","tools"].includes(t))) startTab = t;
+  sessionStorage.removeItem("yobih_tab"); } catch (e) {}
+showTab(startTab);
 setTimeout(()=>checkSavedKey(false),4000);
 console.log("Yobih Movies Yobih Developer catalog:", CATEGORIES.length, "categories,", TOTAL, "endpoints");
 
@@ -3869,6 +4072,10 @@ document.addEventListener("click", e => {
   const vid = youtubeIdFrom(a.href);
   if (vid && /youtube\.com|youtu\.be/i.test(a.href)) {
     e.preventDefault(); e.stopPropagation();
+    const gated = currentTab === "movies" || currentTab === "tv" ||
+      (currentEp && /^\/api\/(movie|tvshow)\//.test(currentEp.path));
+    if (gated && !a.dataset.premiumOk) { premiumGate("watch").then(ok => { if (ok) { a.dataset.premiumOk = "1"; a.click(); } }); return; }
+    delete a.dataset.premiumOk;
     let modal=document.querySelector("#trailerModal");
     if(!modal){modal=document.createElement("div");modal.id="trailerModal";modal.style.cssText="position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.92);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px";document.body.appendChild(modal);}
     modal.style.display="flex";

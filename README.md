@@ -23,8 +23,8 @@ Sports, AI, Downloads/Offline Library, and all 26 tool categories
 | `index.html`, `app.js`, `styles.css` | The website (Movies, Classics 500, Creators, TV, Music, Sports, AI, Downloads, Tools) |
 | `premium.js`, `premium.css` | Premium login/register, till payment, M-Pesa code submission, server-backed Local Creators |
 | `admin.html`, `admin.js` | **Admin panel — owner only.** No link to it anywhere on the site; open `/admin` yourself |
-| `api/` | Vercel serverless backend (auth, settings, claims, creators, admin) |
-| `lib/` | Database + password/session security helpers |
+| `api/[...path].js` | The ONE Vercel serverless function (Hobby plan allows max 12; this uses 1) — routes all `/api/...` calls |
+| `lib/` | Backend handlers (`lib/handlers/`) + database/password/session helpers |
 | `schema.sql` | Database tables — run once in Supabase |
 | `package.json`, `vercel.json` | Vercel config (installs the `pg` database driver automatically) |
 | `manifest.webmanifest`, `sw.js`, `icon-*.png` | Install-as-app (PWA) files |
@@ -55,8 +55,12 @@ Sports, AI, Downloads/Offline Library, and all 26 tool categories
    `package.json`, `vercel.json`, `manifest.webmanifest`, `sw.js`,
    `icon-192.png`, `icon-512.png`, `.env.example`, `.gitignore`, `README.md`.
    - On GitHub: **Add file → Upload files**, drag everything in, **Commit**.
-   - Keep the folder structure: `api/auth/login.js` must stay inside
-     `api/auth/`, and so on.
+   - Keep the folder structure: `api/[...path].js` must stay inside
+     `api/`, handlers inside `lib/handlers/`, and so on.
+   - Updating an older upload? Delete the old `api/auth/` and `api/admin/`
+     folders and old `api/*.js` files, then upload the new `api/` and `lib/`
+     folders. Leaving old files behind causes "No more than 12 Serverless
+     Functions" on Vercel Hobby.
 
 ### 2) Create the free database (Supabase)
 1. Go to **supabase.com** → sign up → **New project** (free plan is fine).
@@ -79,6 +83,7 @@ Sports, AI, Downloads/Offline Library, and all 26 tool categories
    - `DATABASE_URL` = the Supabase pooler connection string from step 2.4
    - `ADMIN_PASSWORD` = a long password only you know (this opens `/admin`)
    - `YOBIH_API_KEY` = your API key (server-side only — users never enter a key)
+   - `AMODB_KEY` = amodb Pro+ Streaming key for the Free Films tab (Classics → 🍿 Free Films). Server-only; list/search are forced to Kenya-or-worldwide + commercial_use, streams are fetched fresh at play time. Without it Free Films shows 'coming soon' and Classics still play. Never put the key in GitHub or chat — Vercel Environment Variables only, then Redeploy
 4. Click **Deploy**. Vercel installs dependencies and publishes your site at
    `https://your-project.vercel.app`.
 5. If you added the variables **after** the first deploy, go to
@@ -93,6 +98,27 @@ Sports, AI, Downloads/Offline Library, and all 26 tool categories
    - **Premium price (KES)** and **Premium days per payment** (e.g. 30)
 4. Click **Save till settings**. The Premium page now shows your till to
    everyone — no code change needed ever again.
+
+### 4b) Optional: M-Pesa STK Push prompt (Daraja) instead of manual till claims
+With STK Push, a member taps **Send M-Pesa prompt**, enters their PIN on the
+phone prompt, and Premium switches on automatically — no code to paste, no
+approval needed. The manual till above stays as fallback.
+
+1. Go to **developer.safaricom.co.ke** → create an app with **Lipa na M-Pesa**
+   and go live with your till/paybill shortcode.
+2. In Vercel → **Settings → Environment Variables** add (values only there —
+   never in GitHub or chat):
+   - `DARAJA_CONSUMER_KEY`, `DARAJA_CONSUMER_SECRET` (from your Daraja app)
+   - `DARAJA_SHORTCODE` (your till or paybill number)
+   - `DARAJA_PASSKEY` (Daraja portal → your app → Lipa na M-Pesa passkey)
+   - `DARAJA_ENV` = `production` (use `sandbox` only for testing)
+   - `DARAJA_TRANSACTION_TYPE` = `CustomerBuyGoodsOnline` for a till,
+     `CustomerPayBillOnline` for a paybill
+3. Make sure **Premium price** is set in `/admin` (step 4) — the prompt
+   charges exactly that amount.
+4. **Redeploy.** `/admin` → **M-Pesa STK Push (Daraja)** shows whether it is
+   ON and lists every STK payment. The callback URL is automatic
+   (`/api/payments/callback`); override with `DARAJA_CALLBACK_URL` if needed.
 
 ### 5) Test the full flow
 1. Open your site → **👑 Premium** → **Create account** (phone + password).
@@ -134,9 +160,12 @@ the key in GitHub or in the code.
 |---|---|
 | “Backend is not set up yet… DATABASE_URL” | Add `DATABASE_URL` in Vercel → Settings → Environment Variables, then Redeploy |
 | “Database tables are missing… schema.sql” | Run `schema.sql` in Supabase SQL Editor |
+| “Cannot reach the database” / settings or creators error | `DATABASE_URL` must be the Supabase **Transaction pooler** URL (`aws-*.pooler.supabase.com`, port `6543`) with your real DB password — NOT the direct `db.*.supabase.co` URL (Vercel cannot reach it). Fix in Vercel → Settings → Environment Variables → Redeploy |
+| Premium/admin “Request failed (404)” | Make sure `vercel.json` in the repo is the latest version (it contains the `/api/:a/:b` rewrites) and Redeploy |
 | “Admin is not set up yet… ADMIN_PASSWORD” | Add `ADMIN_PASSWORD` in Vercel, then Redeploy |
 | Movies/Music say service is being renewed | Your key expired: update `YOBIH_API_KEY` in Vercel, then Redeploy (check `/admin` → API key) |
 | Premium page says till is being added | Open `/admin` and save your till settings |
+| "No more than 12 Serverless Functions" | Old `api/` files still in GitHub — delete old `api/auth/`, `api/admin/`, `api/*.js`, keep only `api/[...path].js` |
 | Login/register fails for everyone | Check the Supabase project is not paused (free projects pause after inactivity — open supabase.com and restore it) |
 
 ## Notes

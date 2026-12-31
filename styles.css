@@ -464,3 +464,70 @@ main{max-width:1180px}
  .clx-sort{flex:1}.clx-sort select{flex:1}
 }
 @media(prefers-reduced-motion:reduce){.clx-card,.clx-poster img,.clx-play{transition:none}}
+
+/* Premium pill: compact */
+.premium-pill{padding:7px 11px;font-size:12.5px;font-weight:800;box-shadow:0 2px 10px rgba(232,212,77,.16)}
+@media(max-width:600px){.premium-pill{padding:6px 9px;font-size:11.5px}}
+
+/* Premium-locked Movies/TV */
+.poster-premium{position:absolute;top:6px;left:6px;z-index:2;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:linear-gradient(135deg,#e8d44d,#b8860b);color:#201a00;font-size:13px;font-weight:900;box-shadow:0 2px 8px rgba(0,0,0,.45)}
+.poster-wrap{position:relative}
+.premium-locked{display:grid;gap:7px;justify-items:center;text-align:center;padding:16px 12px;border:1px solid rgba(232,212,77,.55);border-radius:14px;background:linear-gradient(160deg,rgba(58,47,0,.55),rgba(7,22,51,.92))}
+.premium-locked p{margin:0;font-size:12px}
+.premiumTrailerBtn{border:0;border-radius:999px;padding:10px 16px;background:linear-gradient(90deg,#e8d44d,#f5c542);color:#201a00;font:inherit;font-weight:900;cursor:pointer}
+
+/* Classics clean theater: movie fills the frame, controls bottom only, auto-hide */
+.clx-theater{padding:0;overflow:hidden;margin:12px 0 4px;background:#000;border-color:#123a75}
+.classic-video-wrap{position:relative;background:#000;line-height:0}
+.clx-theater video,.clx-theater .classic-embed{width:100%;aspect-ratio:16/9;background:#000;border-radius:0;display:block}
+.classic-video-wrap:fullscreen{display:flex;align-items:center;background:#000}
+.classic-video-wrap:fullscreen video{width:100%;height:100%;aspect-ratio:auto;object-fit:contain}
+.clx-controls{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;line-height:normal;pointer-events:none;transition:opacity .25s ease;z-index:3}
+.clx-controls.ctl-hidden{opacity:0}
+.clx-controls.ctl-hidden *{pointer-events:none!important}
+.clx-ctl-top{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;background:linear-gradient(180deg,rgba(0,0,0,.72),transparent);pointer-events:none}
+.clx-ctl-title{font-weight:800;font-size:14.5px;text-shadow:0 1px 6px #000;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.clx-ctl-bottom{display:flex;align-items:center;gap:8px;padding:18px 10px 10px;background:linear-gradient(0deg,rgba(0,0,0,.78),transparent)}
+.clx-ctl-btn{pointer-events:auto;flex:0 0 auto;width:42px;height:42px;padding:0;border-radius:50%;background:rgba(2,8,23,.62);border:1px solid rgba(255,255,255,.28);color:#fff;font-size:16px;display:grid;place-items:center}
+.clx-ctl-btn:hover{background:rgba(20,121,230,.85)}
+.clx-ctl-play{background:rgba(225,29,72,.92);border-color:transparent;font-size:15px}
+.clx-ctl-time{flex:0 0 auto;font-size:12.5px;font-weight:700;color:#e5efff;text-shadow:0 1px 4px #000;font-variant-numeric:tabular-nums}
+.clx-seek{pointer-events:auto;flex:1;min-width:60px;accent-color:#e11d48;height:26px;padding:0;background:transparent;border:0;cursor:pointer}
+.clx-spin{position:absolute;right:12px;bottom:64px;z-index:2;display:flex;align-items:center;gap:7px;background:rgba(2,8,23,.78);border:1px solid rgba(255,255,255,.22);color:#dbeafe;font-size:12px;font-weight:800;padding:6px 10px;border-radius:999px;line-height:1;pointer-events:none}
+.clx-spinner{width:14px;height:14px;border-radius:50%;border:2px solid rgba(255,255,255,.3);border-top-color:#fff;animation:clxspin .8s linear infinite}
+@keyframes clxspin{to{transform:rotate(360deg)}}
+.clx-theater .classic-player-info{padding:12px 14px 0}
+.clx-theater .classic-player-info h3{margin:0 0 4px;font-size:19px}
+.clx-theater .classic-player-info p{margin:2px 0}
+.clx-theater .classic-actions{padding:10px 14px 14px;margin:0;align-items:center}
+.clx-theater .classic-quality{margin:0}
+.clx-theater .classic-actions .dl{margin:0}
+/* Tidy Classics cards/posters */
+.clx-grid{gap:14px 12px;align-items:stretch}
+.clx-card{display:flex;flex-direction:column}
+.clx-poster{aspect-ratio:16/9;flex:0 0 auto}
+.clx-poster img{object-position:center}
+.clx-badge{top:8px;left:8px;padding:3px 7px;font-size:9.5px}
+.clx-hd{top:auto;right:8px;bottom:8px;padding:3px 7px;font-size:9.5px}
+.clx-play{width:42px;height:42px;font-size:16px;background:rgba(225,29,72,.88)}
+.clx-body{display:flex;flex-direction:column;flex:1}
+.clx-meta{flex-wrap:nowrap;overflow:hidden}
+.clx-meta span{white-space:nowrap}
+.clx-actions{margin-top:auto;padding-top:11px}
+.clx-rail-poster{aspect-ratio:16/9}
+.clx-hero{min-height:250px}
+/* Header Refresh */
+.refresh-btn{display:grid;place-items:center;color:#dbeafe}
+.refresh-btn svg{width:21px;height:21px}
+.refresh-btn.spinning svg{animation:clxspin .8s linear infinite}
+.refresh-btn:disabled{opacity:.75}
+@media(max-width:600px){
+ .topbar{padding:10px 10px;gap:8px}
+ .brand{gap:8px}.brand h1{font-size:19px}.brand p{font-size:11px}
+ .logo{width:40px;height:40px}.logo img{width:40px;height:40px}
+ .top-actions{gap:6px}
+ .icon-btn,.profile-btn{width:40px;height:40px}
+ .clx-ctl-time{font-size:11.5px}
+ .clx-ctl-btn{width:38px;height:38px}
+}
+@media(prefers-reduced-motion:reduce){.clx-spinner,.refresh-btn.spinning svg{animation:none}.clx-controls{transition:none}}

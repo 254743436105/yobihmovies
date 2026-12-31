@@ -22,3 +22,23 @@
 .stat{background:#020817;border:1px solid #123a7a;border-radius:14px;padding:14px;text-align:center}
 .stat b{font-size:26px;display:block;color:#fff}
 .err{color:#f87171}.ok{color:#4ade80}
+
+/* Slim Premium banner + gate prompt */
+.premium-banner{display:flex;align-items:center;gap:9px;width:calc(100% - 24px);max-width:1132px;margin:8px auto 0;padding:7px 10px 7px 8px;border:1px solid rgba(232,212,77,.75);border-radius:999px;background:linear-gradient(90deg,rgba(58,47,0,.96),rgba(122,92,0,.92) 58%,rgba(184,134,11,.9));color:#fff8dc;font:inherit;text-align:left;cursor:pointer;box-shadow:0 3px 12px rgba(232,212,77,.16)}
+.premium-banner-icon{display:grid;place-items:center;flex:0 0 28px;width:28px;height:28px;border-radius:50%;background:#e8d44d;color:#201a00;font-size:16px;font-weight:900}
+.premium-banner-copy{display:flex;align-items:baseline;gap:8px;min-width:0;flex:1;white-space:nowrap;overflow:hidden}
+.premium-banner-copy strong{font-size:13px;letter-spacing:.01em}
+.premium-banner-copy small{font-size:11.5px;opacity:.88;overflow:hidden;text-overflow:ellipsis}
+.premium-banner-join{flex:0 0 auto;background:#fff8dc;color:#4a3800;border-radius:999px;padding:4px 9px;font-size:12px;font-weight:900}
+.premium-banner.is-active{border-color:rgba(74,222,128,.65);background:linear-gradient(90deg,rgba(5,46,22,.96),rgba(21,101,52,.9))}
+.premium-banner.is-active .premium-banner-icon{background:#4ade80;color:#052e16}
+.premium-gate-backdrop{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(1,6,20,.78);backdrop-filter:blur(5px)}
+.premium-gate{width:min(390px,100%);box-sizing:border-box;background:linear-gradient(160deg,#0a1f45,#071633 65%);border:1px solid rgba(232,212,77,.7);border-radius:20px;padding:20px;color:#eaf2ff;box-shadow:0 18px 55px rgba(0,0,0,.55);text-align:center}
+.premium-gate-crown{display:grid;place-items:center;width:46px;height:46px;margin:0 auto 10px;border-radius:50%;background:linear-gradient(135deg,#e8d44d,#b8860b);color:#201a00;font-size:25px;font-weight:900}
+.premium-gate h2{margin:0 0 8px;font-size:21px}.premium-gate p{margin:0;color:#b9cbe9;line-height:1.5;font-size:14px}
+.premium-gate .premium-gate-note{margin-top:10px;padding:9px 11px;border-radius:12px;background:rgba(2,8,23,.65);font-size:12.5px}
+.premium-gate-actions{display:grid;gap:9px;margin-top:16px}
+.premium-gate-actions button{border:0;border-radius:999px;padding:12px 16px;font:inherit;font-weight:900;cursor:pointer}
+.premium-gate-join{background:linear-gradient(90deg,#e8d44d,#f5c542);color:#201a00}
+.premium-gate-close{background:transparent;border:1px solid #274b82!important;color:#cfe6ff}
+@media(max-width:560px){.premium-banner-copy{flex-direction:column;align-items:flex-start;gap:0}.premium-banner-copy small{max-width:100%}}

@@ -71,6 +71,7 @@
       <p>Users never enter a key. Your key lives in Vercel as <code>YOBIH_API_KEY</code>.
       If it expires, update it in Vercel → Settings → Environment Variables, then Redeploy — the site comes back live for everyone.</p>
       <p id="keyStatus">Checking…</p>
+      <p>🍿 Free Films (amodb): <code>AMODB_KEY</code> — ${data.amodbKeySet ? "✅ set in Vercel" : "❌ missing — add it in Vercel Environment Variables, then Redeploy"}. Pro+ Streaming plan required for playback.</p>
       <button type="button" class="premium-btn ghost" id="keyTest">Test key again</button>
     </div>
 
@@ -85,6 +86,37 @@
         <button type="submit">Save till settings</button>
         <p id="tillStatus"></p>
       </form>
+    </div>
+
+    <div class="premium-card">
+      <h3>📲 M-Pesa STK Push (Daraja)</h3>
+      ${(() => { const d = data.daraja || {}; const yn = (v) => v ? "✅ set" : "❌ missing";
+        return d.configured
+          ? `<p class="ok">STK Push is ON (${esc(d.env)}). Members get a PIN prompt and Premium switches on automatically.
+             Shortcode ends …${esc(d.shortcodeLast3)} · ${esc(d.transactionType)}.</p>`
+          : `<p class="err">STK Push is OFF — members use the manual till below.</p>
+             <p>To switch it on, add these in Vercel → Settings → Environment Variables, then Redeploy.
+             Never paste the values in chat or GitHub:</p>
+             <ul>
+               <li><code>DARAJA_CONSUMER_KEY</code> — ${yn(d.consumerKeySet)}</li>
+               <li><code>DARAJA_CONSUMER_SECRET</code> — ${yn(d.consumerSecretSet)}</li>
+               <li><code>DARAJA_SHORTCODE</code> — ${yn(d.shortcodeSet)} (your till or paybill number)</li>
+               <li><code>DARAJA_PASSKEY</code> — ${yn(d.passkeySet)} (from Daraja portal → your app → Lipa na M-Pesa)</li>
+               <li><code>DARAJA_ENV</code> — production (or sandbox for testing)</li>
+               <li><code>DARAJA_TRANSACTION_TYPE</code> — CustomerBuyGoodsOnline (till) or CustomerPayBillOnline (paybill)</li>
+             </ul>
+             <p>Callback URL is automatic: <code>https://yobihmovies.vercel.app/api/payments/callback</code>
+             (override with <code>DARAJA_CALLBACK_URL</code> if needed). Also set the Premium price above —
+             the prompt charges exactly that amount.</p>`; })()}
+      ${(data.stkPayments || []).length ? `<div class="table-scroll"><table class="admin-table">
+        <tr><th>User</th><th>Paid from</th><th>Amount</th><th>Receipt</th><th>Status</th><th>Date</th></tr>
+        ${data.stkPayments.map((p) => `<tr>
+          <td>${esc(p.name || "")}<br>${esc(p.user_phone)}</td><td>${esc(p.phone)}</td>
+          <td>KES ${esc(p.amount_kes)}</td><td>${esc(p.mpesa_receipt || "—")}</td>
+          <td><span class="pill ${p.status === "paid" ? "green" : p.status === "pending" ? "amber" : "red"}">${esc(p.status)}</span>
+            ${p.result_desc ? `<br><span class="muted">${esc(p.result_desc)}</span>` : ""}</td>
+          <td>${esc(new Date(p.created_at).toLocaleString())}</td>
+        </tr>`).join("")}</table></div>` : "<p>No STK payments yet.</p>"}
     </div>
 
     <div class="premium-card">
