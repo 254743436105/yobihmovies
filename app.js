@@ -343,23 +343,24 @@ function fastEmbedHtml(vid,title){
     referrerpolicy="strict-origin-when-cross-origin"
     style="width:100%;height:100%;border:0;display:block"></iframe>`;
 }
-const _nativeCache=new Map(); let _nativeActive=0; const _nativeQueue=[];
+const _nativeCache=new Map(); let _nativeActive=0,_nativeForeground=0; const _nativeQueue=[]; const _nativeQueued=new Map();
 function _nativePump(){
-  while(_nativeActive<2&&_nativeQueue.length){
+  /* Preloads: max 1, and never while a tapped (foreground) video waits —
+     preloads were blocking Watch video taps behind 20-40s extractions. */
+  while(_nativeActive<1&&!_nativeForeground&&_nativeQueue.length){
     const job=_nativeQueue.shift(); _nativeActive++;
     job().finally(()=>{_nativeActive--; _nativePump();});
   }
 }
-function resolveNativeVideo(vid){
-  if(_nativeCache.has(vid)) return _nativeCache.get(vid);
+function resolveNativeVideo(vid,foreground){
+  if(_nativeCache.has(vid)){ if(foreground&&_nativeQueued.has(vid)) _nativeQueued.get(vid)(); return _nativeCache.get(vid); }
   try{
     const saved=JSON.parse(sessionStorage.getItem("ym-native-"+vid)||"null");
     if(saved&&saved.url&&Date.now()-saved.t<1500000){
       const j=Promise.resolve(saved.url); _nativeCache.set(vid,j); return j;
     }
   }catch(e){}
-  const job=new Promise((resolve,reject)=>{
-    _nativeQueue.push(async()=>{
+  const run=async(resolve,reject)=>{
       try{
         const data=await junex(E("MP4","/api/download/youtube/mp4",["url"]),
           {url:"https://www.youtube.com/watch?v="+vid});
@@ -369,8 +370,13 @@ function resolveNativeVideo(vid){
         try{sessionStorage.setItem("ym-native-"+vid,JSON.stringify({url,t:Date.now()}));}catch(e){}
         resolve(url);
       }catch(e){ reject(e); }
-    });
-    _nativePump();
+  };
+  const job=new Promise((resolve,reject)=>{
+    if(foreground){ _nativeForeground++; run(resolve,reject).finally(()=>{_nativeForeground--;_nativePump();}); }
+    else { let started=false; const start=()=>{ if(started)return; started=true; _nativeQueued.delete(vid);
+        _nativeForeground++; run(resolve,reject).finally(()=>{_nativeForeground--;_nativePump();}); };
+      _nativeQueued.set(vid,start);
+      _nativeQueue.push(()=>{ if(started)return; started=true; _nativeQueued.delete(vid); return run(resolve,reject); }); _nativePump(); }
   });
   _nativeCache.set(vid,job);
   job.catch(()=>_nativeCache.delete(vid));
@@ -384,10 +390,13 @@ async function mountNativePlayer(box){
   const btn=box.querySelector(".nativePlayBtn");
   if(btn) btn.textContent="\u23f3";
   const t0=Date.now();
-  const tick=setInterval(()=>{ if(status) status.textContent=
-    "\u23f3 Preparing player\u2026 "+Math.round((Date.now()-t0)/1000)+"s (first time only, then instant)"; },500);
+  const tick=setInterval(()=>{ const sec=Math.round((Date.now()-t0)/1000);
+    if(status) status.textContent="\u23f3 Preparing player\u2026 "+sec+"s (first time only, then instant)";
+    if(sec>=15&&box.dataset.mounted&&!box.querySelector(".nativeFastBtn")&&btn){
+      btn.insertAdjacentHTML("afterend",'<div style="position:absolute;left:0;right:0;bottom:34px;text-align:center"><button type="button" class="nativeFastBtn">\u25b6 Fast player instead</button></div>');
+    } },500);
   try{
-    const url=await resolveNativeVideo(vid);
+    const url=await resolveNativeVideo(vid,true);
     clearInterval(tick);
     box.innerHTML=`<video controls autoplay playsinline preload="auto" src="${esc(url)}"
       style="width:100%;height:100%;display:block;background:#000"></video>`;
@@ -953,7 +962,8 @@ function renderSongs(el, songs, note) {
     btn.onclick = () => watchVideo(+btn.dataset.i, btn, btn.closest(".item").querySelector(".playSlot"));
   });
   // Idle-prefetch first 3 visible rows (limited) so first taps are instant
-  const warmTop=()=>{ for(let k=0;k<Math.min(3,songs.length);k++){ setTimeout(()=>prefetchAudio(k),k*1200); } };
+  const warmTop=()=>{ for(let k=0;k<Math.min(3,songs.length);k++){ setTimeout(()=>prefetchAudio(k),k*1200); }
+    for(let k=0;k<Math.min(2,songs.length);k++){ setTimeout(()=>prefetchSongVideo(k),2500+k*4000); } };
   if("requestIdleCallback" in window) requestIdleCallback(warmTop,{timeout:1200}); else setTimeout(warmTop,250);
   el.querySelectorAll(".lyricsBtn").forEach(btn =>
     btn.onclick = () => showLyrics(+btn.dataset.i, btn, btn.closest(".item").querySelector(".lyricsSlot")));
