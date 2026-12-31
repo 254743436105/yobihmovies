@@ -72,6 +72,7 @@
       If it expires, update it in Vercel → Settings → Environment Variables, then Redeploy — the site comes back live for everyone.</p>
       <p id="keyStatus">Checking…</p>
       <p>🍿 Free Films (amodb): <code>AMODB_KEY</code> — ${data.amodbKeySet ? "✅ set in Vercel" : "❌ missing — add it in Vercel Environment Variables, then Redeploy"}. Pro+ Streaming plan required for playback.</p>
+      <p>🎬 Movies/TV backup (ADEZAPI): <code>ADEZ_API_KEY</code> — ${data.adezKeySet ? "✅ set in Vercel — backup active if the main service fails" : "❌ missing — add it in Vercel Environment Variables, then Redeploy"}. Posters/trailers backup only.</p>
       <button type="button" class="premium-btn ghost" id="keyTest">Test key again</button>
     </div>
 
