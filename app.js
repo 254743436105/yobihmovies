@@ -204,7 +204,7 @@ function errorHtml(e, retryId) {
 
 /* ---------- Yobih Developer fetch ---------- */
 const _apiCache=new Map(),_apiInflight=new Map();
-function _cacheable(path){return /^\/api\/(movie|tvshow|sports|search|spotify\/search|shazam\/search)/.test(path);}
+function _cacheable(path){return /^\/api\/(movie|tvshow|sports|search|spotify\/search|shazam\/search|download\/youtube\/(mp3|mp4))/.test(path);}
 function _freshMs(path){
   if(path.includes("/sports/live")) return 30000;
   if(path.includes("goalnivo/highlights")) return 60000;
@@ -212,6 +212,7 @@ function _freshMs(path){
   if(path.includes("/sports/search/")) return 300000;
   if(path==="/api/movie/genres") return 86400000;
   if(/^\/api\/movie\/(trending|popular|top-rated|now-playing|upcoming|discover)$/.test(path)) return 1800000;
+  if(/^\/api\/download\/youtube\/(mp3|mp4)$/.test(path)) return 1500000;
   return 600000;
 }
 function _staleMs(path){ return path.includes("/sports/live") ? 300000 : 86400000; }
@@ -317,19 +318,117 @@ function trailerIdFrom(data) {
   for (const u of findUrls(data)) { const id = youtubeIdFrom(u); if (id) return id; }
   return "";
 }
-/* Fast player (Dev's choice): YouTube nocookie embed is PRIMARY and
-   renders immediately on tap — no native MP4 extraction wait. The embed
-   stays inside Yobih Movies (never redirects out); YouTube logo is OK. */
+/* Native player (Dev's choice 2026-12-31): NO YouTube logo by default.
+   Trailers/music video resolve to a direct MP4 via the verified
+   /api/download/youtube/mp4 route and play in our own <video>.
+   Extraction is slow cold (~22-30s measured), so it is preloaded on
+   card view (top cards, staggered, max 2 at once), on hover/touch
+   intent, and cached client+server ~25min — a warmed tap is instant.
+   YouTube embed is ONLY an explicit user-tapped fallback if native fails. */
 function youtubeEmbedHtml(vid,title,autoplay){
-  const src="https://www.youtube-nocookie.com/embed/"+encodeURIComponent(vid)+
-    "?autoplay="+(autoplay?1:0)+"&playsinline=1&rel=0";
   return `<p class="muted songStatus">\u25b6 ${esc(title&&/trailer/i.test(title)?"Trailer":"Playing")} \u2014 inside Yobih Movies</p>
-    <div class="trailer-embed-wrap" style="position:relative;background:#000;border-radius:12px;overflow:hidden;aspect-ratio:16/9">
-      <iframe class="classic-embed trailer-embed" src="${src}" title="${esc(title||"Video")}"
-        allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen
-        referrerpolicy="strict-origin-when-cross-origin"
-        style="width:100%;height:100%;border:0;display:block"></iframe></div>`;
+    <div class="trailer-embed-wrap native-player" data-vid="${esc(vid)}" data-title="${esc(title||"Video")}" data-autoplay="${autoplay?1:0}"
+      style="position:relative;background:#000;border-radius:12px;overflow:hidden;aspect-ratio:16/9">
+      <img src="https://i.ytimg.com/vi/${esc(vid)}/hqdefault.jpg" alt="" loading="lazy"
+        style="width:100%;height:100%;object-fit:cover;display:block;opacity:.85">
+      <button type="button" class="nativePlayBtn" aria-label="Play"
+        style="position:absolute;inset:0;width:100%;height:100%;background:rgba(0,0,0,.25);border:0;color:#fff;font-size:54px;cursor:pointer">\u25b6</button>
+      <p class="nativeStatus" style="position:absolute;left:0;right:0;bottom:8px;margin:0;text-align:center;color:#fff;font-size:13px;text-shadow:0 1px 4px #000"></p>
+    </div>`;
 }
+function fastEmbedHtml(vid,title){
+  const src="https://www.youtube-nocookie.com/embed/"+encodeURIComponent(vid)+"?autoplay=1&playsinline=1&rel=0";
+  return `<iframe class="classic-embed trailer-embed" src="${src}" title="${esc(title||"Video")}"
+    allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen
+    referrerpolicy="strict-origin-when-cross-origin"
+    style="width:100%;height:100%;border:0;display:block"></iframe>`;
+}
+const _nativeCache=new Map(); let _nativeActive=0; const _nativeQueue=[];
+function _nativePump(){
+  while(_nativeActive<2&&_nativeQueue.length){
+    const job=_nativeQueue.shift(); _nativeActive++;
+    job().finally(()=>{_nativeActive--; _nativePump();});
+  }
+}
+function resolveNativeVideo(vid){
+  if(_nativeCache.has(vid)) return _nativeCache.get(vid);
+  try{
+    const saved=JSON.parse(sessionStorage.getItem("ym-native-"+vid)||"null");
+    if(saved&&saved.url&&Date.now()-saved.t<1500000){
+      const j=Promise.resolve(saved.url); _nativeCache.set(vid,j); return j;
+    }
+  }catch(e){}
+  const job=new Promise((resolve,reject)=>{
+    _nativeQueue.push(async()=>{
+      try{
+        const data=await junex(E("MP4","/api/download/youtube/mp4",["url"]),
+          {url:"https://www.youtube.com/watch?v="+vid});
+        const url=(data&&(data.downloadUrl||data.url))||
+          findUrls(data).find(u=>/\.mp4(\?|$)/i.test(u))||"";
+        if(!url) throw new Error("no mp4");
+        try{sessionStorage.setItem("ym-native-"+vid,JSON.stringify({url,t:Date.now()}));}catch(e){}
+        resolve(url);
+      }catch(e){ reject(e); }
+    });
+    _nativePump();
+  });
+  _nativeCache.set(vid,job);
+  job.catch(()=>_nativeCache.delete(vid));
+  return job;
+}
+function prefetchNativeVideo(vid){ if(vid) resolveNativeVideo(vid).catch(()=>{}); }
+async function mountNativePlayer(box){
+  if(!box||box.dataset.mounted) return; box.dataset.mounted="1";
+  const vid=box.dataset.vid, title=box.dataset.title||"Video";
+  const status=box.querySelector(".nativeStatus");
+  const btn=box.querySelector(".nativePlayBtn");
+  if(btn) btn.textContent="\u23f3";
+  const t0=Date.now();
+  const tick=setInterval(()=>{ if(status) status.textContent=
+    "\u23f3 Preparing player\u2026 "+Math.round((Date.now()-t0)/1000)+"s (first time only, then instant)"; },500);
+  try{
+    const url=await resolveNativeVideo(vid);
+    clearInterval(tick);
+    box.innerHTML=`<video controls autoplay playsinline preload="auto" src="${esc(url)}"
+      style="width:100%;height:100%;display:block;background:#000"></video>`;
+    const v=box.querySelector("video");
+    v.play().catch(()=>{ v.muted=true; v.play().catch(()=>{}); });
+    v.addEventListener("error",()=>{
+      _nativeCache.delete(vid);
+      try{sessionStorage.removeItem("ym-native-"+vid);}catch(e){}
+      box.innerHTML=`<div style="color:#fff;text-align:center;padding:24px 12px">
+        <p>Player could not start.</p>
+        <button type="button" class="nativeRetryBtn">\u21bb Try again</button>
+        <button type="button" class="nativeFastBtn">\u25b6 Fast player</button></div>`;
+    },{once:true});
+  }catch(e){
+    clearInterval(tick);
+    box.innerHTML=`<div style="color:#fff;text-align:center;padding:24px 12px">
+      <p>Player could not start.</p>
+      <button type="button" class="nativeRetryBtn">\u21bb Try again</button>
+      <button type="button" class="nativeFastBtn">\u25b6 Fast player</button></div>`;
+  }
+}
+document.addEventListener("click",e=>{
+  const play=e.target.closest&&e.target.closest(".nativePlayBtn");
+  if(play){ mountNativePlayer(play.closest(".native-player")); return; }
+  const retry=e.target.closest&&e.target.closest(".nativeRetryBtn");
+  if(retry){ const box=retry.closest(".native-player"); if(box){delete box.dataset.mounted;
+    box.innerHTML=youtubeEmbedHtml(box.dataset.vid,box.dataset.title,true)
+      .replace(/^<p[^>]*>.*?<\/p>/,""); mountNativePlayer(box.querySelector(".native-player")||box);} return; }
+  const fast=e.target.closest&&e.target.closest(".nativeFastBtn");
+  if(fast){ const box=fast.closest(".native-player");
+    if(box) box.innerHTML=fastEmbedHtml(box.dataset.vid,box.dataset.title); }
+});
+/* Auto-mount autoplay native players as soon as they enter the page. */
+new MutationObserver(muts=>{
+  for(const m of muts) for(const n of m.addedNodes){
+    if(n.nodeType!==1) continue;
+    const boxes=n.classList&&n.classList.contains("native-player")?[n]
+      :[...(n.querySelectorAll?n.querySelectorAll(".native-player"):[])];
+    boxes.forEach(b=>{ if(b.dataset.autoplay==="1") mountNativePlayer(b); });
+  }
+}).observe(document.documentElement,{childList:true,subtree:true});
 /* Premium gate: Hollywood/Bollywood Movies & TV trailers + downloads are
    Premium-only. Classics, Local Creators and Free Films stay free in full. */
 async function premiumGate(action) {
@@ -379,7 +478,7 @@ function prefetchTrailerNow(idx){
   const entry=saveRegistry[idx]; if(!entry) return;
   const key=trailerKey(entry.item,entry.title);
   try{ const saved=sessionStorage.getItem("ym-trailer-"+key); if(saved&&!trailerCache.has(key)) trailerCache.set(key,Promise.resolve(saved)); }catch(e){}
-  resolveTrailer(entry.item,entry.title).catch(()=>{});
+  resolveTrailer(entry.item,entry.title).then(vid=>prefetchNativeVideo(vid)).catch(()=>{});
 }
 function mediaHtml(url) {
   const ytId = youtubeIdFrom(url);
@@ -498,8 +597,8 @@ function renderResult(el, data) {
   // Prefetch trailer IDs for visible title cards so tap plays instantly.
   const posterImgs=[...el.querySelectorAll(".poster-wrap img")].slice(0,12);
   posterImgs.forEach((im,i)=>{ if(i<3){im.loading="eager"; im.fetchPriority="high";} });
-  const cards=[...el.querySelectorAll(".autoTrailerCard")].slice(0,6);
-  const warm=()=>cards.forEach(c=>prefetchTrailer(+c.dataset.save));
+  const cards=[...el.querySelectorAll(".autoTrailerCard")].slice(0,3);
+  const warm=()=>cards.forEach((c,i)=>setTimeout(()=>prefetchTrailer(+c.dataset.save),i*1500));
   if("requestIdleCallback" in window) requestIdleCallback(warm,{timeout:1500}); else setTimeout(warm,300);
 }
 
@@ -712,52 +811,35 @@ async function resolveAudio(song) {
   return audio;
 }
 async function playSong(i, btn, slot) {
+  /* AUDIO ONLY (Dev 2026-12-31): Play never opens a video player.
+     MP3 extraction ~5s cold, preloaded for top rows + on touch intent
+     and cached, so a warmed tap starts sound immediately. */
   const song = musicSongs[i];
   btn.disabled = true; btn.textContent = "⏳";
   document.querySelectorAll("audio,video").forEach(a => { try { a.pause(); } catch(e){} });
-  // Fast path (same speed as video): the song's YouTube ID is already known,
-  // so the player starts immediately on tap — no MP3 extraction wait.
-  // MP3 resolves in the background only for the Download link.
-  const fillDownload = () => resolveAudioCached(song).then(audio => {
-    const dl = slot.querySelector(".songDlSlot");
-    if (dl && audio) dl.innerHTML =
-      `<a class="dl" href="${esc(audio)}" download target="_blank" rel="noopener">⬇ Download MP3</a>`;
-  }).catch(() => {});
+  slot.innerHTML = `<p class="muted songStatus">🎧 ${esc(song.title)} — audio only</p>
+    <audio controls preload="auto" playsinline style="width:100%"></audio><div class="songDlSlot"></div>`;
+  const player = slot.querySelector("audio");
+  const status = slot.querySelector(".songStatus");
   try {
-    let vid = youtubeIdOf(song);
-    if (!vid) {
-      slot.innerHTML = `<p class="muted songStatus">⏳ Loading… it will start by itself</p>`;
-      vid = await Promise.race([resolveSongVideo(song).catch(() => ""),
-        new Promise(r => setTimeout(() => r(""), 3500))]);
-    }
-    if (vid) {
-      slot.innerHTML = youtubeEmbedHtml(vid, song.title, true) + `<div class="songDlSlot"></div>`;
-      btn.textContent = "▶";
-      fillDownload();
-      return;
-    }
-    // Fallback: MP3 extraction (Spotify/Shazam with no video found)
-    slot.innerHTML = `<p class="muted songStatus">⏳ Loading… it will start by itself</p><audio controls preload="auto" playsinline></audio><div class="songDlSlot"></div>`;
-    const player = slot.querySelector("audio");
-    player.src = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
-    player.play().catch(() => {});
     const resolved = await Promise.race([resolveAudioCached(song).catch(() => ""),
-      new Promise(r => setTimeout(() => r(""), 9000))]);
-    const candidates = audioCandidates(song, resolved);
+      new Promise(r => setTimeout(() => r(""), 20000))]);
+    const candidates = audioCandidates(song, resolved)
+      .filter(u => !/youtube\.com|youtu\.be/i.test(u));
     if (!candidates.length) throw new Error("No audio found for this song. Try another song.");
     let played = "";
     for (const audio of candidates) {
       try {
         player.src = audio;
         await Promise.race([player.play(),
-          new Promise((_, rej) => setTimeout(() => rej(new Error("slow")), 5000))]);
+          new Promise((_, rej) => setTimeout(() => rej(new Error("slow")), 6000))]);
         if (player.readyState >= 2 || !player.paused) { played = audio; break; }
       } catch (e) { player.removeAttribute("src"); player.load(); }
     }
     if (!played) throw new Error("Audio could not play for this song. Try Download, or another song.");
     slot.querySelector(".songDlSlot").innerHTML =
       `<a class="dl" href="${esc(played)}" download target="_blank" rel="noopener">⬇ Download MP3</a>`;
-    const st = slot.querySelector(".songStatus"); if (st) st.textContent = "▶ Now playing";
+    if (status) status.textContent = "▶ Now playing (audio) — " + song.title;
     btn.textContent = "▶";
   } catch (e) {
     slot.innerHTML = `<div class="error">${esc(e.message)}</div>`;
@@ -788,7 +870,7 @@ function resolveSongVideo(song){
   songVideoCache.set(key,job); job.catch(()=>songVideoCache.delete(key));
   return job;
 }
-function prefetchSongVideo(i){ const song=musicSongs[i]; if(song) resolveSongVideo(song).catch(()=>{}); }
+function prefetchSongVideo(i){ const song=musicSongs[i]; if(song) resolveSongVideo(song).then(vid=>prefetchNativeVideo(vid)).catch(()=>{}); }
 async function watchVideo(i, btn, slot) {
   const song = musicSongs[i];
   document.querySelectorAll("audio,video").forEach(a => { try { a.pause(); } catch(e){} });
@@ -859,7 +941,7 @@ function renderSongs(el, songs, note) {
         <div class="playSlot"></div><div class="lyricsSlot"></div>
       </div>`).join("")}</div>`;
   el.querySelectorAll(".playBtn").forEach(btn => {
-    const warm=()=>{prefetchAudio(+btn.dataset.i); prefetchSongVideo(+btn.dataset.i);};
+    const warm=()=>{prefetchAudio(+btn.dataset.i);};
     btn.addEventListener("pointerdown",warm,{passive:true}); btn.addEventListener("touchstart",warm,{passive:true}); btn.addEventListener("mouseenter",warm);
     btn.onclick = () => playSong(+btn.dataset.i, btn, btn.closest(".item").querySelector(".playSlot"));
   });
@@ -871,7 +953,7 @@ function renderSongs(el, songs, note) {
     btn.onclick = () => watchVideo(+btn.dataset.i, btn, btn.closest(".item").querySelector(".playSlot"));
   });
   // Idle-prefetch first 3 visible rows (limited) so first taps are instant
-  const warmTop=()=>{ for(let k=0;k<Math.min(3,songs.length);k++){ prefetchSongVideo(k); } };
+  const warmTop=()=>{ for(let k=0;k<Math.min(3,songs.length);k++){ setTimeout(()=>prefetchAudio(k),k*1200); } };
   if("requestIdleCallback" in window) requestIdleCallback(warmTop,{timeout:1200}); else setTimeout(warmTop,250);
   el.querySelectorAll(".lyricsBtn").forEach(btn =>
     btn.onclick = () => showLyrics(+btn.dataset.i, btn, btn.closest(".item").querySelector(".lyricsSlot")));
