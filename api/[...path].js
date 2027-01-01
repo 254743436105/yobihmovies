@@ -6,6 +6,7 @@ import claims from "../lib/handlers/claims.js";
 import creators from "../lib/handlers/creators.js";
 import proxy from "../lib/handlers/proxy.js";
 import amodb, { downloadHandler as amodbDownload } from "../lib/handlers/amodb.js";
+import bera from "../lib/handlers/bera.js";
 import settings from "../lib/handlers/settings.js";
 import adminAction from "../lib/handlers/admin-action.js";
 import adminKeyStatus from "../lib/handlers/admin-key-status.js";
@@ -24,6 +25,7 @@ const ROUTES = {
   "creators": creators,
   "proxy": proxy,
   "amodb": amodb,
+  "bera": bera,
   "amodb/download": amodbDownload,
   "settings": settings,
   "admin/action": adminAction,
