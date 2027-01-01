@@ -5,7 +5,6 @@
 import claims from "../lib/handlers/claims.js";
 import creators from "../lib/handlers/creators.js";
 import proxy from "../lib/handlers/proxy.js";
-import amodb, { downloadHandler as amodbDownload } from "../lib/handlers/amodb.js";
 import bera from "../lib/handlers/bera.js";
 import settings from "../lib/handlers/settings.js";
 import adminAction from "../lib/handlers/admin-action.js";
@@ -17,16 +16,13 @@ import authLogin from "../lib/handlers/auth-login.js";
 import authLogout from "../lib/handlers/auth-logout.js";
 import authMe from "../lib/handlers/auth-me.js";
 import authRegister from "../lib/handlers/auth-register.js";
-import { stkHandler, statusHandler, callbackHandler } from "../lib/handlers/payments.js";
 import { fail } from "../lib/http.js";
 
 const ROUTES = {
   "claims": claims,
   "creators": creators,
   "proxy": proxy,
-  "amodb": amodb,
   "bera": bera,
-  "amodb/download": amodbDownload,
   "settings": settings,
   "admin/action": adminAction,
   "admin/key-status": adminKeyStatus,
@@ -37,9 +33,6 @@ const ROUTES = {
   "auth/logout": authLogout,
   "auth/me": authMe,
   "auth/register": authRegister,
-  "payments/stk": stkHandler,
-  "payments/status": statusHandler,
-  "payments/callback": callbackHandler,
 };
 
 export default async function handler(req, res) {
