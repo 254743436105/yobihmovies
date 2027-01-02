@@ -1,21 +1,59 @@
-<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#020817"><title>BERA Movies · Yobih Movies</title><link rel="stylesheet" href="styles.css"><style>
-body{background:#020817;color:#eef4ff}.bera-wrap{max-width:1100px;margin:auto;padding:18px 14px 90px}.bera-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.bera-head a{color:#8fc5ff}.bera-search{display:flex;gap:8px;margin:18px 0}.bera-search input{flex:1;min-width:0}.bera-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:14px}.bera-card{background:#0d1a2e;border:1px solid #203451;border-radius:14px;overflow:hidden;padding:9px}.bera-card img{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:9px;background:#17253a}.bera-card h3{font-size:14px;line-height:1.35;min-height:38px}.bera-card p,.bera-status{color:#9db0c9;font-size:12px}.bera-actions{display:flex;gap:6px}.bera-actions button{flex:1;padding:8px 4px;font-size:12px}.bera-player{margin:18px 0;background:#0d1a2e;border-radius:14px;padding:12px}.bera-player video{width:100%;max-height:65vh;background:#000}.bera-error{color:#ffb2b2}.bera-hidden{display:none!important}
-</style></head><body><main class="bera-wrap"><div class="bera-head"><div><h1>🎬 BERA Movies</h1><p class="muted">Movies and series · powered by Bera Tech API</p></div><a href="/">← Back to Yobih Movies</a></div>
-<div class="bera-search"><input id="q" type="search" placeholder="Search Hollywood, Bollywood, series…"><button id="search">Search</button></div><p class="bera-status">For series playback/download, choose episode: Season <input id="season" type="number" min="1" value="1" style="width:64px"> Episode <input id="episode" type="number" min="1" value="1" style="width:64px"></p><p id="status" class="bera-status" aria-live="polite">Loading movies…</p><section id="player" class="bera-player bera-hidden"></section><section id="results" class="bera-grid"></section></main>
-<script>
-const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function listOf(data){if(Array.isArray(data))return data;for(const k of ['results','movies','items','data','trending','popular'])if(Array.isArray(data?.[k]))return data[k];if(data&&typeof data==='object'){for(const v of Object.values(data))if(Array.isArray(v))return v.flatMap(x=>Array.isArray(x?.items)?x.items:[x]);}return [];}
-function idOf(x){return x.subjectId??x.id??x.movieId??x.tvId??x.tmdbId??''}
-function titleOf(x){return x.title??x.name??x.originalTitle??'Untitled'}
-function posterOf(x){return x.posterUrl??x.poster??x.image??x.poster_path??x.backdrop??''}
-function posterUrl(x){let p=posterOf(x);if(!p)return '';if(p.startsWith('/'))return 'https://image.tmdb.org/t/p/w342'+p;return p}
-function isTv(x){let t=String(x.mediaType??x.type??x.media_type??'').toLowerCase();return t.includes('tv')||t.includes('series')||t.includes('show')}
-async function api(path,params={}){let u='/api/bera?'+new URLSearchParams({endpoint:path,...params});let r=await fetch(u);let d=await r.json().catch(()=>({}));if(!r.ok||d.success===false)throw Error(d.error||'BERA API request failed ('+r.status+')');return d}
-function draw(items){const root=$('#results');root.innerHTML=items.length?items.map(x=>{let id=idOf(x),tv=isTv(x),p=posterUrl(x),title=titleOf(x);return `<article class="bera-card"><img loading="lazy" src="${esc(p)}" alt="${esc(title)}" onerror="this.style.visibility='hidden'"><h3>${esc(title)}</h3><p>${esc(x.year??x.releaseDate??x.release_date??x.firstAirDate??'')} ${tv?'· Series':'· Movie'}</p><div class="bera-actions"><button data-play="${esc(id)}" data-tv="${tv}">▶ Play</button><button data-dl="${esc(id)}" data-tv="${tv}">⬇ Save</button></div></article>`}).join(''):'<p>No movies found.</p>';}
-async function loadHome(){try{$('#status').textContent='Loading BERA movie catalogue…';let d=await api('/api/movies/home');let rows=listOf(d);draw(rows);$('#status').textContent=rows.length+' titles loaded from BERA.';}catch(e){$('#status').textContent=e.message;$('#status').classList.add('bera-error')}}
-async function search(){let q=$('#q').value.trim();if(!q)return;$('#status').textContent='Searching…';try{let d=await api('/api/movies/search',{q});let rows=listOf(d);draw(rows);$('#status').textContent=rows.length+' results for “'+q+'”.';}catch(e){$('#status').textContent=e.message;$('#status').classList.add('bera-error')}}
-function play(id,tv){if(!id)return;let season=Math.max(1,Number($('#season').value)||1),episode=Math.max(1,Number($('#episode').value)||1);let path=tv?`/api/movies/play/tv/${id}/${season}/${episode}`:`/api/movies/play/movie/${id}`;let url='/api/bera?'+new URLSearchParams({endpoint:path,mode:'play'});$('#player').classList.remove('bera-hidden');$('#player').innerHTML=`<video controls autoplay playsinline src="${esc(url)}"></video><p class="bera-status">If playback fails, this title may not currently have an available source.</p>`;$('#player').scrollIntoView({behavior:'smooth'});}
-function download(id,tv){if(!id)return;let season=Math.max(1,Number($('#season').value)||1),episode=Math.max(1,Number($('#episode').value)||1);let path=tv?`/api/movies/download/tv/${id}/${season}/${episode}`:`/api/movies/download/movie/${id}`;location.href='/api/bera?'+new URLSearchParams({endpoint:path,mode:'download'});}
-$('#search').onclick=search;$('#q').addEventListener('keydown',e=>{if(e.key==='Enter')search()});$('#results').addEventListener('click',e=>{let p=e.target.closest('[data-play]'),d=e.target.closest('[data-dl]');if(p)play(p.dataset.play,p.dataset.tv==='true');if(d)download(d.dataset.dl,d.dataset.tv==='true')});loadHome();
-</script></body></html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Yobih Movies</title>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0a0a0a;color:#fff;font-family:Arial,sans-serif;padding:12px}
+header{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+header h1{font-size:22px;margin-right:auto}
+input,select,button{padding:10px;border-radius:8px;border:1px solid #333;background:#1a1a1a;color:#fff;font-size:14px}
+button{background:#e50914;border:none;cursor:pointer;font-weight:bold}
+button:hover{opacity:.85}
+#playerWrap{background:#111;border-radius:12px;padding:12px;margin-bottom:16px;display:none}
+#playerWrap video{width:100%;background:#000;border-radius:12px;aspect-ratio:16/9}
+.controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center}
+.controls input{width:70px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.item{background:#1a1a1a;border-radius:12px;overflow:hidden;padding-bottom:10px}
+.item img{width:100%;height:225px;object-fit:cover;display:block}
+.poster-fallback{height:225px;display:flex;align-items:center;justify-content:center;font-size:40px;background:#222}
+.item h4{padding:8px 8px 2px;font-size:14px}
+.item p{padding:0 8px;font-size:12px;color:#aaa}
+.item .playBtn{margin:8px;width:calc(100% - 16px)}
+.muted{color:#aaa;font-size:13px}
+.error{background:#3a0000;padding:12px;border-radius:8px}
+.notice{padding:20px;text-align:center;color:#aaa}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🎬 Yobih Movies</h1>
+  <input id="searchInput" placeholder="Tafuta movie / series..." style="flex:1;min-width:180px">
+  <button id="searchBtn">🔍 Search</button>
+  <button id="homeBtn">🏠 Home</button>
+</header>
+
+<div id="playerWrap">
+  <h3 id="playerTitle"></h3>
+  <video id="videoPlayer" controls playsinline autoplay></video>
+  <div class="controls">
+    <label>Quality: <select id="qualitySelect"><option value="360">360p</option><option value="480">480p</option><option value="720">720p</option></select></label>
+    <label>Season: <input id="seasonInput" type="number" value="0"></label>
+    <label>Episode: <input id="episodeInput" type="number" value="0"></label>
+    <button id="reloadBtn">↻ Reload</button>
+    <button id="closePlayerBtn" style="background:#333">✕ Close</button>
+  </div>
+  <p class="muted" id="playerStatus"></p>
+  <p class="muted" style="margin-top:6px">Movie: Season 0 Episode 0 &nbsp;|&nbsp; Series: Season 1 Episode 1</p>
+</div>
+
+<div id="results"><p class="notice">⏳ Inapakia movies...</p></div>
+
+<script src="app.js"></script>
+</body>
+</html>
