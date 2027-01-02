@@ -1,4 +1,4 @@
-// app.js - Bera Movies - FIX ID: tmdbId kwanza
+// app.js - Bera Movies - HLS playback sahihi
 const grid = document.getElementById("grid");
 const searchInput = document.getElementById("searchInput");
 const searchBtn = document.getElementById("searchBtn");
@@ -7,7 +7,14 @@ const player = document.getElementById("player");
 const playerTitle = document.getElementById("playerTitle");
 const playerInfo = document.getElementById("playerInfo");
 const episodeWrap = document.getElementById("episodeWrap");
-const debugEl = document.getElementById("debug");
+const qualitySelect = document.getElementById("quality");
+const seasonSelect = document.getElementById("season");
+const episodeSelect = document.getElementById("episode");
+const playBtn = document.getElementById("playBtn");
+
+let currentId = "";
+let currentType = "movie";
+let hls = null;
 
 async function api(path) {
   const r = await fetch("/api/bera/" + path);
@@ -29,9 +36,9 @@ function findVal(obj, keys) {
   return "";
 }
 
-// MUHIMU: tmdbId KWANZA, ndio Bera inayotaka kwa detail/play
+// MUHIMU: subjectId KWANZA - ile namba kubwa
 function getId(item) {
-  return findVal(item, ["tmdbId", "tmdb_id", "tmdb", "subjectId", "id", "movieId", "detailId"]) || "";
+  return findVal(item, ["subjectId", "id", "tmdbId", "tmdb_id", "movieId"]) || "";
 }
 function getType(item) {
   const t = String(findVal(item, ["mediaType", "media_type", "type", "kind"]) || "movie").toLowerCase();
@@ -62,7 +69,6 @@ function getList(data) {
 
 function render(list) {
   if (!list || !list.length) { grid.innerHTML = "<p>Hakuna matokeo.</p>"; return; }
-  if (debugEl) debugEl.textContent = "SAMPLE: " + JSON.stringify(list[0]).slice(0, 800);
   grid.innerHTML = list.map((item) => {
     const id = getId(item);
     const type = getType(item);
@@ -72,7 +78,7 @@ function render(list) {
       <div class="card" onclick="openDetail('${id}','${type}')">
         ${poster ? `<img src="${poster}" alt="" loading="lazy">` : `<div class="no-poster">${title}</div>`}
         <p>${title}</p>
-        <small>${type.toUpperCase()} • ${id}</small>
+        <small>${type.toUpperCase()}</small>
       </div>`;
   }).join("");
 }
@@ -91,77 +97,77 @@ async function doSearch() {
   render(getList(data));
 }
 
-function extractVideoUrl(data, raw) {
-  if (typeof data === "string" && data.startsWith("http")) return data;
-  if (raw && raw.trim().startsWith("http")) return raw.trim();
-  const sources = findVal(data, ["sources", "streams", "files"]);
-  if (Array.isArray(sources) && sources.length) {
-    return sources[0].file || sources[0].url || sources[0].src || sources[0].link || "";
+function buildHlsUrl() {
+  const quality = qualitySelect.value || "720";
+  if (currentType === "tv") {
+    const s = seasonSelect.value || "1";
+    const e = episodeSelect.value || "1";
+    return `/api/bera/movies/hls/${currentId}?season=${s}&episode=${e}&quality=${quality}`;
   }
-  let u = findVal(data, ["url", "videoUrl", "video_url", "streamUrl", "stream_url", "playUrl", "play_url", "file", "src", "link", "video", "stream"]);
-  if (u && String(u).startsWith("http")) return u;
-  if (raw && raw.includes('src="http')) {
-    const m = raw.match(/src="(https:[^"]+)"/);
-    if (m) return m[1];
-  }
-  return "";
+  return `/api/bera/movies/hls/${currentId}?season=0&episode=0&quality=${quality}`;
 }
 
-async function playUrl(urlPath, label) {
-  playerInfo.textContent = "Loading " + label + "...";
-  const r = await fetch(urlPath);
-  const raw = await r.text();
-  let data = null;
-  try { data = JSON.parse(raw); } catch {}
-  if (debugEl) debugEl.textContent = "PLAY RAW (" + urlPath + "): " + raw.slice(0, 800);
-  if (raw.includes("NOT_FOUND") || raw.includes("could not be found")) {
-    playerInfo.textContent = "Play ya kwanza imekataa, najaribu njia nyingine...";
-    return;
+function playCurrent() {
+  const url = buildHlsUrl();
+  playerInfo.textContent = "Loading HLS: " + url;
+  if (hls) { hls.destroy(); hls = null; }
+  if (window.Hls && Hls.isSupported()) {
+    hls = new Hls();
+    hls.loadSource(url);
+    hls.attachMedia(player);
+    hls.on(Hls.Events.MANIFEST_PARSED, () => player.play().catch(() => {}));
+    hls.on(Hls.Events.ERROR, (ev, data) => {
+      if (data.fatal) playerInfo.textContent = "HLS Error: " + data.type + " - " + data.details;
+    });
+  } else if (player.canPlayType("application/vnd.apple.mpegurl")) {
+    player.src = url;
+    player.play().catch(() => {});
+  } else {
+    playerInfo.textContent = "Browser yako haisupport HLS. Tumia Chrome.";
   }
-  let videoUrl = data ? extractVideoUrl(data, raw) : "";
-  if (!videoUrl) videoUrl = urlPath;
-  player.src = videoUrl;
-  player.load();
-  player.play().catch(() => {
-    playerInfo.textContent = "Bonyeza Play kwenye video. Link: " + videoUrl;
-  });
 }
 
 async function openDetail(id, type) {
+  currentId = id;
+  currentType = type;
   playerInfo.textContent = "Loading detail...";
   episodeWrap.innerHTML = "";
   playerWrap.style.display = "block";
   window.scrollTo({ top: 0, behavior: "smooth" });
+
   if (type === "tv") {
+    document.getElementById("tvControls").style.display = "flex";
     const data = await api(`movies/tv/${id}`);
     playerTitle.textContent = getTitle(data);
     playerInfo.textContent = getDesc(data).slice(0, 300);
+    // Episodes za season 1
     const season = await api(`movies/tv/${id}/season/1`);
     const eps = getList(season);
     if (eps.length) {
       episodeWrap.innerHTML = "<h3>Episodes - Season 1</h3>" + eps.map(ep => {
         const epNum = findVal(ep, ["episode_number", "episode", "number"]) || 1;
-        return `<button onclick="playTV('${id}',1,${epNum})">E${epNum} ${getTitle(ep)}</button>`;
+        return `<button onclick="setEpisode(${epNum})">E${epNum} ${getTitle(ep)}</button>`;
       }).join("");
-    } else {
-      episodeWrap.innerHTML = `<button onclick="playTV('${id}',1,1)">Play S1 E1</button>`;
     }
-    playTV(id, 1, 1);
+    playCurrent();
   } else {
+    document.getElementById("tvControls").style.display = "none";
     const data = await api(`movies/movie/${id}`);
     playerTitle.textContent = getTitle(data);
     playerInfo.textContent = getDesc(data).slice(0, 300);
-    playMovie(id);
+    playCurrent();
   }
 }
 
-function playMovie(id) {
-  playUrl(`/api/bera/movies/play/${id}`, "movie");
-}
-function playTV(id, season, episode) {
-  playUrl(`/api/bera/movies/play/tv/${id}/${season}/${episode}`, `S${season} E${episode}`);
+function setEpisode(n) {
+  episodeSelect.value = String(n);
+  playCurrent();
 }
 
+playBtn.addEventListener("click", playCurrent);
+qualitySelect.addEventListener("change", playCurrent);
+seasonSelect.addEventListener("change", playCurrent);
+episodeSelect.addEventListener("change", playCurrent);
 searchBtn.addEventListener("click", doSearch);
 searchInput.addEventListener("keydown", e => { if (e.key === "Enter") doSearch(); });
 loadHome();
