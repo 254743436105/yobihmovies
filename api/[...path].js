@@ -1,7 +1,3 @@
-// Single Vercel serverless function for the whole backend.
-// Vercel Hobby allows max 12 functions per deployment, so all routes
-// (/api/auth/login, /api/admin/overview, /api/proxy, ...) are dispatched
-// here to handlers in lib/handlers/. URLs are unchanged for the frontend.
 import claims from "../lib/handlers/claims.js";
 import creators from "../lib/handlers/creators.js";
 import proxy from "../lib/handlers/proxy.js";
@@ -17,7 +13,6 @@ import authLogout from "../lib/handlers/auth-logout.js";
 import authMe from "../lib/handlers/auth-me.js";
 import authRegister from "../lib/handlers/auth-register.js";
 import { fail } from "../lib/http.js";
-
 const ROUTES = {
   "claims": claims,
   "creators": creators,
@@ -34,19 +29,18 @@ const ROUTES = {
   "auth/me": authMe,
   "auth/register": authRegister,
 };
-
 export default async function handler(req, res) {
-  // Two-segment routes (/api/auth/me, /api/admin/overview) arrive via the
-  // vercel.json rewrite as ?route=auth/me, because a plain Vercel
-  // [...path] function only matches ONE segment. Prefer that.
   let route = String(req.query?.route || "");
   if (!route) {
     const parts = req.query?.path;
     route = Array.isArray(parts) ? parts.join("/") : String(parts || "");
   }
   route = decodeURIComponent(route).replace(/^\/+|\/+$/g, "");
-  if (!route) { // fallback if the platform does not fill req.query
+  if (!route) {
     try { route = new URL(req.url, "http://x").pathname.replace(/^\/api\//, ""); } catch {}
+  }
+  if (route === "bera" || route.startsWith("bera/")) {
+    return bera(req, res);
   }
   const fn = ROUTES[route];
   if (!fn) return fail(res, 404, "Not found.");
