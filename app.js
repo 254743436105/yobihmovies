@@ -1,4 +1,4 @@
-// app.js - Bera Movies - HLS playback sahihi - COMPLETE
+// app.js - COMPLETE - Bera HLS + Title kutoka card
 const grid = document.getElementById("grid");
 const searchInput = document.getElementById("searchInput");
 const searchBtn = document.getElementById("searchBtn");
@@ -14,6 +14,7 @@ const playBtn = document.getElementById("playBtn");
 
 let currentId = "";
 let currentType = "movie";
+let currentTitle = "";
 let hls = null;
 
 async function api(path) {
@@ -21,7 +22,6 @@ async function api(path) {
   const t = await r.text();
   try { return JSON.parse(t); } catch { return { _raw: t }; }
 }
-
 function findVal(obj, keys) {
   if (!obj || typeof obj !== "object") return "";
   for (const k of keys) {
@@ -35,8 +35,6 @@ function findVal(obj, keys) {
   }
   return "";
 }
-
-// MUHIMU: subjectId KWANZA - ile namba kubwa
 function getId(item) {
   return findVal(item, ["subjectId", "id", "tmdbId", "tmdb_id", "movieId"]) || "";
 }
@@ -66,29 +64,26 @@ function getList(data) {
   if (data.result && Array.isArray(data.result)) return data.result;
   return [];
 }
-
 function render(list) {
   if (!list || !list.length) { grid.innerHTML = "<p>Hakuna matokeo.</p>"; return; }
   grid.innerHTML = list.map((item) => {
     const id = getId(item);
     const type = getType(item);
     const poster = getPoster(item);
-    const title = getTitle(item).replace(/"/g, "");
+    const title = getTitle(item).replace(/"/g, "").replace(/'/g, "");
     return `
-      <div class="card" onclick="openDetail('${id}','${type}')">
+      <div class="card" onclick="openDetail('${id}','${type}','${title}')">
         ${poster ? `<img src="${poster}" alt="" loading="lazy">` : `<div class="no-poster">${title}</div>`}
         <p>${title}</p>
         <small>${type.toUpperCase()}</small>
       </div>`;
   }).join("");
 }
-
 async function loadHome() {
   grid.innerHTML = "<p>Loading...</p>";
   const data = await api("movies/list?kind=popular&page=1");
   render(getList(data));
 }
-
 async function doSearch() {
   const q = searchInput.value.trim();
   if (!q) return loadHome();
@@ -96,9 +91,8 @@ async function doSearch() {
   const data = await api("movies/search?q=" + encodeURIComponent(q) + "&page=1");
   render(getList(data));
 }
-
 function buildHlsUrl() {
-  const quality = qualitySelect.value || "720";
+  const quality = qualitySelect.value || "360";
   if (currentType === "tv") {
     const s = seasonSelect.value || "1";
     const e = episodeSelect.value || "1";
@@ -106,49 +100,52 @@ function buildHlsUrl() {
   }
   return `/api/bera/movies/hls/${currentId}?season=0&episode=0&quality=${quality}`;
 }
-
-function playCurrent() {
+async function playCurrent() {
   const url = buildHlsUrl();
+  playerTitle.textContent = currentTitle || "Playing...";
   playerInfo.textContent = "Loading HLS: " + url;
   if (hls) { hls.destroy(); hls = null; }
+  // Kwanza angalia Bera imerudisha nini - kama sio #EXTM3U, onyesha error halisi
+  try {
+    const check = await fetch(url);
+    const txt = await check.text();
+    if (!txt.trim().startsWith("#EXTM3U")) {
+      playerInfo.textContent = "Bera imerudisha (status " + check.status + "): " + txt.slice(0, 300);
+      return;
+    }
+  } catch (e) {
+    playerInfo.textContent = "Fetch error: " + e.message;
+    return;
+  }
   if (window.Hls && Hls.isSupported()) {
     hls = new Hls();
     hls.loadSource(url);
     hls.attachMedia(player);
     hls.on(Hls.Events.MANIFEST_PARSED, () => player.play().catch(() => {}));
     hls.on(Hls.Events.ERROR, (ev, data) => {
-      if (data.fatal) {
-        // Kama 720 imekataa, jaribu 360 mara moja
-        if (qualitySelect.value !== "360") {
-          playerInfo.textContent = "720 imekataa, najaribu 360...";
-          qualitySelect.value = "360";
-          setTimeout(playCurrent, 500);
-        } else {
-          playerInfo.textContent = "HLS Error: " + data.type + " - " + data.details + " | URL: " + url;
-        }
-      }
+      if (data.fatal) playerInfo.textContent = "HLS Error: " + data.type + " - " + data.details;
     });
   } else if (player.canPlayType("application/vnd.apple.mpegurl")) {
     player.src = url;
     player.play().catch(() => {});
   } else {
-    playerInfo.textContent = "Browser yako haisupport HLS. Tumia Chrome.";
+    playerInfo.textContent = "Browser haisupport HLS. Tumia Chrome.";
   }
 }
-
-async function openDetail(id, type) {
+async function openDetail(id, type, title) {
   currentId = id;
   currentType = type;
-  playerInfo.textContent = "Loading detail...";
+  currentTitle = title || "";
+  playerTitle.textContent = currentTitle;
+  playerInfo.textContent = "Loading...";
   episodeWrap.innerHTML = "";
   playerWrap.style.display = "block";
   window.scrollTo({ top: 0, behavior: "smooth" });
-
   if (type === "tv") {
     document.getElementById("tvControls").style.display = "flex";
     const data = await api(`movies/tv/${id}`);
-    playerTitle.textContent = getTitle(data);
-    playerInfo.textContent = getDesc(data).slice(0, 300);
+    const d = getDesc(data);
+    if (d) playerInfo.textContent = d.slice(0, 300);
     const season = await api(`movies/tv/${id}/season/1`);
     const eps = getList(season);
     if (eps.length) {
@@ -161,17 +158,15 @@ async function openDetail(id, type) {
   } else {
     document.getElementById("tvControls").style.display = "none";
     const data = await api(`movies/movie/${id}`);
-    playerTitle.textContent = getTitle(data);
-    playerInfo.textContent = getDesc(data).slice(0, 300);
+    const d = getDesc(data);
+    if (d) playerInfo.textContent = d.slice(0, 300);
     playCurrent();
   }
 }
-
 function setEpisode(n) {
   episodeSelect.value = String(n);
   playCurrent();
 }
-
 playBtn.addEventListener("click", playCurrent);
 qualitySelect.addEventListener("change", playCurrent);
 seasonSelect.addEventListener("change", playCurrent);
