@@ -1,4 +1,4 @@
-// api/[...path].js - Proxy ya BERA - JSON + HLS
+// api/[...path].js - Proxy ya BERA - JSON + HLS - api_key kwenye URL pia
 export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
@@ -19,6 +19,12 @@ export default async function handler(req, res) {
     if (k === "path") continue;
     if (["key", "apikey", "api_key", "apiKey", "debug"].includes(k)) continue;
     if (v !== undefined && v !== null && v !== "") url.searchParams.set(k, String(v));
+  }
+
+  // MUHIMU kwa HLS: Bera inataka api_key kwenye URL pia
+  if (path.includes("hls")) {
+    url.searchParams.set("api_key", API_KEY);
+    url.searchParams.set("apiKey", API_KEY);
   }
 
   try {
