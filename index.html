@@ -3,53 +3,39 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Yobih Movies</title>
-<script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+<title>Yobih Movies - Bera</title>
 <style>
-*{box-sizing:border-box;margin:0;padding:0}
-body{background:#0a0a0a;color:#fff;font-family:Arial,sans-serif;padding:12px}
-header{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
-header h1{font-size:22px;margin-right:auto}
-input,select,button{padding:10px;border-radius:8px;border:1px solid #333;background:#1a1a1a;color:#fff;font-size:14px}
-button{background:#e50914;border:none;cursor:pointer;font-weight:bold}
-button:hover{opacity:.85}
-#playerWrap{background:#111;border-radius:12px;padding:12px;margin-bottom:16px;display:none}
-#playerWrap video{width:100%;background:#000;border-radius:12px;aspect-ratio:16/9}
-.controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center}
-.controls input{width:70px}
-.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
-.item{background:#1a1a1a;border-radius:12px;overflow:hidden;padding-bottom:10px}
-.item img{width:100%;height:225px;object-fit:cover;display:block}
-.poster-fallback{height:225px;display:flex;align-items:center;justify-content:center;font-size:40px;background:#222}
-.item h4{padding:8px 8px 2px;font-size:14px}
-.item p{padding:0 8px;font-size:12px;color:#aaa}
-.item .playBtn{margin:8px;width:calc(100% - 16px)}
-.muted{color:#aaa;font-size:13px}
-.error{background:#3a0000;padding:12px;border-radius:8px}
-.notice{padding:20px;text-align:center;color:#aaa}
+  body { background: #0a0a0a; color: #fff; font-family: sans-serif; margin: 0; padding: 16px; }
+  header { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  input { flex: 1; min-width: 180px; padding: 10px; border-radius: 8px; border: none; }
+  button { padding: 10px 16px; border-radius: 8px; border: none; background: #e50914; color: #fff; cursor: pointer; }
+  #playerWrap { display: none; margin: 16px 0; }
+  video { width: 100%; max-height: 480px; background: #000; border-radius: 12px; }
+  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; margin-top: 16px; }
+  .card { cursor: pointer; background: #1a1a1a; border-radius: 10px; overflow: hidden; padding-bottom: 8px; }
+  .card img { width: 100%; aspect-ratio: 2/3; object-fit: cover; display: block; }
+  .card p { margin: 8px 8px 0; font-size: 14px; }
+  .card small { margin: 0 8px; color: #aaa; }
+  .no-poster { aspect-ratio: 2/3; display: flex; align-items: center; justify-content: center; padding: 10px; text-align: center; background: #222; }
+  #episodeWrap button { margin: 4px; background: #222; }
 </style>
 </head>
 <body>
 <header>
-  <h1>🎬 Yobih Movies</h1>
-  <input id="searchInput" placeholder="Tafuta movie / series..." style="flex:1;min-width:180px">
-  <button id="searchBtn">🔍 Search</button>
-  <button id="homeBtn">🏠 Home</button>
+  <h2 style="margin:0">Yobih Movies</h2>
+  <input id="searchInput" placeholder="Search movie / series...">
+  <button id="searchBtn">Search</button>
 </header>
+
 <div id="playerWrap">
-  <h3 id="playerTitle"></h3>
-  <video id="videoPlayer" controls playsinline autoplay></video>
-  <div class="controls">
-    <label>Quality: <select id="qualitySelect"><option value="360">360p</option><option value="480">480p</option><option value="720">720p</option></select></label>
-    <label>Season: <input id="seasonInput" type="number" value="0"></label>
-    <label>Episode: <input id="episodeInput" type="number" value="0"></label>
-    <button id="reloadBtn">↻ Reload</button>
-    <button id="closePlayerBtn" style="background:#333">✕ Close</button>
-  </div>
-  <p class="muted" id="playerStatus"></p>
-  <p class="muted" style="margin-top:6px">Movie: Season 0 Episode 0 | Series: Season 1 Episode 1</p>
+  <h2 id="playerTitle"></h2>
+  <video id="player" controls playsinline></video>
+  <p id="playerInfo"></p>
+  <div id="episodeWrap"></div>
 </div>
-<div id="results"><p class="notice">⏳ Inapakia movies...</p></div>
+
+<div id="grid"></div>
+
 <script src="app.js"></script>
 </body>
 </html>
