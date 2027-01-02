@@ -18,8 +18,10 @@ export default async function handler(req, res) {
   // TOA "bera" ya mwanzo - ndio iliyokuwa inaharibu URL
   if (parts[0] === "bera") parts = parts.slice(1);
 
-  const path = parts.join("/");
-  if (!path) return res.status(400).json({ success: false, error: "No path" });
+  let path = parts.join("/");
+
+  // Home inaita /api/bera peke yake - mpe default ya movies/list
+  if (!path || path === "movies") path = "movies/list";
 
   const url = new URL(`${BASE}/api/${path}`);
 
