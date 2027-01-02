@@ -1,4 +1,4 @@
-// app.js - COMPLETE - HLS inatumia subjectId kutoka Detail
+// app.js - COMPLETE - Search fix + Fast play
 const grid = document.getElementById("grid");
 const searchInput = document.getElementById("searchInput");
 const searchBtn = document.getElementById("searchBtn");
@@ -11,11 +11,7 @@ const qualitySelect = document.getElementById("quality");
 const seasonSelect = document.getElementById("season");
 const episodeSelect = document.getElementById("episode");
 const playBtn = document.getElementById("playBtn");
-
-let currentId = "";
-let currentType = "movie";
-let currentTitle = "";
-let hls = null;
+let currentId = "", currentType = "movie", currentTitle = "", hls = null;
 
 async function api(path) {
   const r = await fetch("/api/bera/" + path);
@@ -24,36 +20,23 @@ async function api(path) {
 }
 function findVal(obj, keys) {
   if (!obj || typeof obj !== "object") return "";
-  for (const k of keys) {
-    if (obj[k] !== undefined && obj[k] !== null && obj[k] !== "") return obj[k];
-  }
-  for (const v of Object.values(obj)) {
-    if (v && typeof v === "object") {
-      const f = findVal(v, keys);
-      if (f) return f;
-    }
-  }
+  for (const k of keys) { if (obj[k] !== undefined && obj[k] !== null && obj[k] !== "") return obj[k]; }
+  for (const v of Object.values(obj)) { if (v && typeof v === "object") { const f = findVal(v, keys); if (f) return f; } }
   return "";
 }
-function getId(item) {
-  return findVal(item, ["subjectId", "id", "tmdbId", "tmdb_id", "movieId"]) || "";
-}
+function getId(item) { return findVal(item, ["subjectId", "id", "tmdbId", "tmdb_id", "movieId"]) || ""; }
 function getType(item) {
   const t = String(findVal(item, ["mediaType", "media_type", "type", "kind"]) || "movie").toLowerCase();
   return t.includes("tv") || t.includes("series") || t.includes("show") ? "tv" : "movie";
 }
-function getTitle(item) {
-  return findVal(item, ["title", "name", "original_title", "originalTitle", "label"]) || "Untitled";
-}
+function getTitle(item) { return findVal(item, ["title", "name", "original_title", "originalTitle", "label"]) || "Untitled"; }
 function getPoster(item) {
   let p = findVal(item, ["poster", "posterPath", "poster_path", "posterUrl", "poster_url", "image", "cover", "thumbnail", "thumb", "backdrop", "backdrop_path"]);
   if (!p) return "";
   if (p.startsWith("/")) return "https://image.tmdb.org/t/p/w500" + p;
   return p;
 }
-function getDesc(item) {
-  return findVal(item, ["overview", "description", "plot", "synopsis", "summary"]) || "";
-}
+function getDesc(item) { return findVal(item, ["overview", "description", "plot", "synopsis", "summary"]) || ""; }
 function getList(data) {
   if (Array.isArray(data)) return data;
   if (Array.isArray(data.results)) return data.results;
@@ -71,12 +54,7 @@ function render(list) {
     const type = getType(item);
     const poster = getPoster(item);
     const title = getTitle(item).replace(/"/g, "").replace(/'/g, "");
-    return `
-      <div class="card" onclick="openDetail('${id}','${type}','${title}')">
-        ${poster ? `<img src="${poster}" alt="" loading="lazy">` : `<div class="no-poster">${title}</div>`}
-        <p>${title}</p>
-        <small>${type.toUpperCase()}</small>
-      </div>`;
+    return `<div class="card" onclick="openDetail('${id}','${type}','${title}')">${poster ? `<img src="${poster}" alt="" loading="lazy">` : `<div class="no-poster">${title}</div>`}<p>${title}</p><small>${type.toUpperCase()}</small></div>`;
   }).join("");
 }
 async function loadHome() {
@@ -88,8 +66,22 @@ async function doSearch() {
   const q = searchInput.value.trim();
   if (!q) return loadHome();
   grid.innerHTML = "<p>Searching...</p>";
-  const data = await api("movies/search?q=" + encodeURIComponent(q) + "&page=1");
-  render(getList(data));
+  // Jaribu search kwa njia 3 za Bera
+  let data = await api("movies/search?query=" + encodeURIComponent(q) + "&page=1");
+  let list = getList(data);
+  if (!list.length) {
+    data = await api("movies/search?q=" + encodeURIComponent(q) + "&page=1");
+    list = getList(data);
+  }
+  if (!list.length) {
+    data = await api("movies/list?kind=popular&page=1&search=" + encodeURIComponent(q));
+    list = getList(data);
+    // Kama list bado inarudisha zote, chanja hapa kwenye simu (filter)
+    const filtered = list.filter(it => getTitle(it).toLowerCase().includes(q.toLowerCase()));
+    if (filtered.length) list = filtered;
+  }
+  render(list);
+  if (!list.length) grid.innerHTML = "<p>Hakuna matokeo ya: " + q + "</p>";
 }
 function buildHlsUrl() {
   const quality = qualitySelect.value || "360";
@@ -103,55 +95,32 @@ function buildHlsUrl() {
 async function playCurrent() {
   const url = buildHlsUrl();
   playerTitle.textContent = currentTitle || "Playing...";
-  playerInfo.textContent = "Loading HLS: " + url;
+  playerInfo.textContent = "Loading... tafadhali subiri kidogo...";
   if (hls) { hls.destroy(); hls = null; }
-  try {
-    const check = await fetch(url);
-    const txt = await check.text();
-    if (!txt.trim().startsWith("#EXTM3U")) {
-      playerInfo.textContent = "Bera 404 - ID hii haina HLS: " + currentId + " | " + txt.slice(0, 120);
-      return;
-    }
-  } catch (e) {
-    playerInfo.textContent = "Fetch error: " + e.message;
-    return;
-  }
   if (window.Hls && Hls.isSupported()) {
-    hls = new Hls();
+    hls = new Hls({ maxBufferLength: 10, maxMaxBufferLength: 30, lowLatencyMode: true });
     hls.loadSource(url);
     hls.attachMedia(player);
-    hls.on(Hls.Events.MANIFEST_PARSED, () => player.play().catch(() => {}));
-    hls.on(Hls.Events.ERROR, (ev, data) => {
-      if (data.fatal) playerInfo.textContent = "HLS Error: " + data.type + " - " + data.details;
-    });
+    hls.on(Hls.Events.MANIFEST_PARSED, () => { playerInfo.textContent = "Playing - " + currentTitle; player.play().catch(() => {}); });
+    hls.on(Hls.Events.ERROR, (ev, data) => { if (data.fatal) playerInfo.textContent = "HLS Error: " + data.details; });
   } else if (player.canPlayType("application/vnd.apple.mpegurl")) {
     player.src = url;
     player.play().catch(() => {});
-  } else {
-    playerInfo.textContent = "Browser haisupport HLS. Tumia Chrome.";
-  }
+  } else { playerInfo.textContent = "Browser haisupport HLS. Tumia Chrome."; }
 }
 async function openDetail(id, type, title) {
-  currentId = id;
-  currentType = type;
-  currentTitle = title || "";
+  currentId = id; currentType = type; currentTitle = title || "";
   playerTitle.textContent = currentTitle;
-  playerInfo.textContent = "Loading detail... ID: " + id;
+  playerInfo.textContent = "Loading...";
   episodeWrap.innerHTML = "";
   playerWrap.style.display = "block";
   window.scrollTo({ top: 0, behavior: "smooth" });
-
   if (type === "tv") {
     document.getElementById("tvControls").style.display = "flex";
     const data = await api(`movies/tv/${id}`);
-    // MUHIMU: Kama detail inarudisha subjectId tofauti, tumia hiyo kwa HLS
     const realId = findVal(data, ["subjectId", "id"]);
-    if (realId && String(realId) !== String(id)) {
-      playerInfo.textContent = "Detail ID tofauti: " + id + " -> " + realId;
-      currentId = String(realId);
-    }
-    const d = getDesc(data);
-    if (d) playerInfo.textContent = d.slice(0, 300);
+    if (realId && String(realId) !== String(id)) currentId = String(realId);
+    const d = getDesc(data); if (d) playerInfo.textContent = d.slice(0, 300);
     const season = await api(`movies/tv/${id}/season/1`);
     const eps = getList(season);
     if (eps.length) {
@@ -165,19 +134,12 @@ async function openDetail(id, type, title) {
     document.getElementById("tvControls").style.display = "none";
     const data = await api(`movies/movie/${id}`);
     const realId = findVal(data, ["subjectId", "id"]);
-    if (realId && String(realId) !== String(id)) {
-      playerInfo.textContent = "Detail ID tofauti: " + id + " -> " + realId;
-      currentId = String(realId);
-    }
-    const d = getDesc(data);
-    if (d) playerInfo.textContent = d.slice(0, 300);
+    if (realId && String(realId) !== String(id)) currentId = String(realId);
+    const d = getDesc(data); if (d) playerInfo.textContent = d.slice(0, 300);
     playCurrent();
   }
 }
-function setEpisode(n) {
-  episodeSelect.value = String(n);
-  playCurrent();
-}
+function setEpisode(n) { episodeSelect.value = String(n); playCurrent(); }
 playBtn.addEventListener("click", playCurrent);
 qualitySelect.addEventListener("change", playCurrent);
 seasonSelect.addEventListener("change", playCurrent);
