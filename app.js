@@ -63,87 +63,22 @@ async function loadHome() {
   render(getList(data));
 }
 async function doSearch() {
-  const q = searchInput.value.trim();
+  const q = searchInput.value.trim().toLowerCase();
   if (!q) return loadHome();
-  grid.innerHTML = "<p>Searching...</p>";
-  // Jaribu search kwa njia 3 za Bera
-  let data = await api("movies/search?query=" + encodeURIComponent(q) + "&page=1");
-  let list = getList(data);
-  if (!list.length) {
-    data = await api("movies/search?q=" + encodeURIComponent(q) + "&page=1");
-    list = getList(data);
-  }
-  if (!list.length) {
-    data = await api("movies/list?kind=popular&page=1&search=" + encodeURIComponent(q));
-    list = getList(data);
-    // Kama list bado inarudisha zote, chanja hapa kwenye simu (filter)
-    const filtered = list.filter(it => getTitle(it).toLowerCase().includes(q.toLowerCase()));
-    if (filtered.length) list = filtered;
-  }
-  render(list);
-  if (!list.length) grid.innerHTML = "<p>Hakuna matokeo ya: " + q + "</p>";
-}
-function buildHlsUrl() {
-  const quality = qualitySelect.value || "360";
-  if (currentType === "tv") {
-    const s = seasonSelect.value || "1";
-    const e = episodeSelect.value || "1";
-    return `/api/bera/movies/hls/${currentId}?season=${s}&episode=${e}&quality=${quality}`;
-  }
-  return `/api/bera/movies/hls/${currentId}?season=0&episode=0&quality=${quality}`;
-}
-async function playCurrent() {
-  const url = buildHlsUrl();
-  playerTitle.textContent = currentTitle || "Playing...";
-  playerInfo.textContent = "Loading... tafadhali subiri kidogo...";
-  if (hls) { hls.destroy(); hls = null; }
-  if (window.Hls && Hls.isSupported()) {
-    hls = new Hls({ maxBufferLength: 10, maxMaxBufferLength: 30, lowLatencyMode: true });
-    hls.loadSource(url);
-    hls.attachMedia(player);
-    hls.on(Hls.Events.MANIFEST_PARSED, () => { playerInfo.textContent = "Playing - " + currentTitle; player.play().catch(() => {}); });
-    hls.on(Hls.Events.ERROR, (ev, data) => { if (data.fatal) playerInfo.textContent = "HLS Error: " + data.details; });
-  } else if (player.canPlayType("application/vnd.apple.mpegurl")) {
-    player.src = url;
-    player.play().catch(() => {});
-  } else { playerInfo.textContent = "Browser haisupport HLS. Tumia Chrome."; }
-}
-async function openDetail(id, type, title) {
-  currentId = id; currentType = type; currentTitle = title || "";
-  playerTitle.textContent = currentTitle;
-  playerInfo.textContent = "Loading...";
-  episodeWrap.innerHTML = "";
-  playerWrap.style.display = "block";
-  window.scrollTo({ top: 0, behavior: "smooth" });
-  if (type === "tv") {
-    document.getElementById("tvControls").style.display = "flex";
-    const data = await api(`movies/tv/${id}`);
-    const realId = findVal(data, ["subjectId", "id"]);
-    if (realId && String(realId) !== String(id)) currentId = String(realId);
-    const d = getDesc(data); if (d) playerInfo.textContent = d.slice(0, 300);
-    const season = await api(`movies/tv/${id}/season/1`);
-    const eps = getList(season);
-    if (eps.length) {
-      episodeWrap.innerHTML = "<h3>Episodes - Season 1</h3>" + eps.map(ep => {
-        const epNum = findVal(ep, ["episode_number", "episode", "number"]) || 1;
-        return `<button onclick="setEpisode(${epNum})">E${epNum} ${getTitle(ep)}</button>`;
-      }).join("");
+  grid.innerHTML = "<p>Searching '" + q + "'...</p>";
+  try {
+    let all = [];
+    for (let p = 1; p <= 5; p++) {
+      const d1 = await api("movies/list?kind=popular&page=" + p);
+      all = all.concat(getList(d1));
+      const d2 = await api("movies/list?kind=trending&page=" + p);
+      all = all.concat(getList(d2));
     }
-    playCurrent();
-  } else {
-    document.getElementById("tvControls").style.display = "none";
-    const data = await api(`movies/movie/${id}`);
-    const realId = findVal(data, ["subjectId", "id"]);
-    if (realId && String(realId) !== String(id)) currentId = String(realId);
-    const d = getDesc(data); if (d) playerInfo.textContent = d.slice(0, 300);
-    playCurrent();
-  }
-}
-function setEpisode(n) { episodeSelect.value = String(n); playCurrent(); }
-playBtn.addEventListener("click", playCurrent);
-qualitySelect.addEventListener("change", playCurrent);
-seasonSelect.addEventListener("change", playCurrent);
-episodeSelect.addEventListener("change", playCurrent);
-searchBtn.addEventListener("click", doSearch);
-searchInput.addEventListener("keydown", e => { if (e.key === "Enter") doSearch(); });
-loadHome();
+    const seen = new Set();
+    all = all.filter(it => { const id = getId(it); if (seen.has(id)) return false; seen.add(id); return true; });
+    const filtered = all.filter(it => getTitle(it).toLowerCase().includes(q));
+    if (filtered.length) {
+      render(filtered);
+    } else {
+      const d = await api("movies/search?query=" + encodeURIComponent(q));
+      const
