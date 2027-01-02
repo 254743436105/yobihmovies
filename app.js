@@ -1,4 +1,4 @@
-// app.js - Bera Movies - search -> detail -> play (kama Docs)
+// app.js - Bera Movies - search -> detail -> play
 const grid = document.getElementById("grid");
 const searchInput = document.getElementById("searchInput");
 const searchBtn = document.getElementById("searchBtn");
@@ -32,7 +32,7 @@ function render(list) {
     grid.innerHTML = "<p>Hakuna matokeo.</p>";
     return;
   }
-  grid.innerHTML = list.map((item, i) => {
+  grid.innerHTML = list.map((item) => {
     const id = getId(item);
     const type = getType(item);
     const poster = getPoster(item);
@@ -73,7 +73,6 @@ async function openDetail(id, type) {
     const d = data.result || data.data || data;
     playerTitle.textContent = getTitle(d);
     playerInfo.textContent = (d.overview || d.description || "").slice(0, 300);
-    // Chukua season 1 episodes
     const season = await api(`movies/tv/${id}/season/1`);
     const eps = season.episodes || season.result?.episodes || season.data?.episodes || [];
     if (eps.length) {
@@ -95,14 +94,12 @@ async function openDetail(id, type) {
 }
 
 function playMovie(id) {
-  // Docs: GET /api/movies/play/:id
   player.src = `/api/bera/movies/play/${id}`;
   player.play().catch(() => {});
   playerInfo.textContent += " - Playing movie...";
 }
 
 function playTV(id, season, episode) {
-  // Docs: GET /api/movies/play/tv/:id/:season/:episode
   player.src = `/api/bera/movies/play/tv/${id}/${season}/${episode}`;
   player.play().catch(() => {});
   playerInfo.textContent = `Playing S${season} E${episode}`;
