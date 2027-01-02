@@ -1,5 +1,5 @@
-// app.js - COMPLETE - YobihMovies - FINAL
-let grid, searchInput, searchBtn, playerWrap, player, playerTitle, playerInfo, episodeWrap, qualitySelect, seasonSelect, episodeSelect, playBtn;
+// app.js - COMPLETE - YobihMovies - FINAL HARAKA + Download
+let grid, searchInput, searchBtn, playerWrap, player, playerTitle, playerInfo, episodeWrap, qualitySelect, seasonSelect, episodeSelect, playBtn, downloadBtn;
 let currentId = "", currentType = "movie", currentTitle = "", hls = null;
 
 function init() {
@@ -15,8 +15,10 @@ function init() {
   seasonSelect = document.getElementById("season");
   episodeSelect = document.getElementById("episode");
   playBtn = document.getElementById("playBtn");
+  downloadBtn = document.getElementById("downloadBtn");
   if (!grid) { document.body.innerHTML += "<p style='color:red'>grid ID haikupatikana kwenye index.html</p>"; return; }
   if (playBtn) playBtn.addEventListener("click", playCurrent);
+  if (downloadBtn) downloadBtn.addEventListener("click", downloadCurrent);
   if (qualitySelect) qualitySelect.addEventListener("change", playCurrent);
   if (seasonSelect) seasonSelect.addEventListener("change", playCurrent);
   if (episodeSelect) episodeSelect.addEventListener("change", playCurrent);
@@ -98,20 +100,25 @@ async function doSearch() {
   if (!q) return loadHome();
   grid.innerHTML = "<p>Searching '" + q + "'...</p>";
   try {
-    const d = await api("movies/search?query=" + encodeURIComponent(q) + "&page=1");
-    let list = getList(d);
-    let filtered = list.filter(function(it) { return getTitle(it).toLowerCase().includes(q); });
-    if (filtered.length) { render(filtered); return; }
+    const results = await Promise.all([
+      api("movies/search?query=" + encodeURIComponent(q) + "&page=1"),
+      api("movies/search?query=" + encodeURIComponent(q) + "&page=2"),
+      api("movies/search?query=" + encodeURIComponent(q) + "&page=3")
+    ]);
     let all = [];
-    for (let p = 1; p <= 5; p++) {
-      const d1 = await api("movies/list?kind=popular&page=" + p);
-      all = all.concat(getList(d1));
+    results.forEach(function(d) { all = all.concat(getList(d)); });
+    if (!all.length) {
+      const d1 = await api("movies/list?kind=popular&page=1");
+      all = getList(d1);
     }
     const seen = new Set();
     all = all.filter(function(it) { const id = getId(it); if (seen.has(id)) return false; seen.add(id); return true; });
-    filtered = all.filter(function(it) { return getTitle(it).toLowerCase().includes(q); });
+    const filtered = all.filter(function(it) { return getTitle(it).toLowerCase().includes(q); });
     if (filtered.length) render(filtered);
-    else grid.innerHTML = "<p>Hakuna matokeo ya: " + q + "</p>";
+    else {
+      if (all.length) grid.innerHTML = "<p>Hakuna '" + q + "' kwenye " + all.length + " movies za kwanza. Jaribu: Ghost, Jagun, Bank</p>";
+      else grid.innerHTML = "<p>Hakuna matokeo ya: " + q + "</p>";
+    }
   } catch (e) { grid.innerHTML = "<p>Search error: " + e.message + "</p>"; }
 }
 
@@ -139,6 +146,21 @@ async function playCurrent() {
   } else if (player.canPlayType("application/vnd.apple.mpegurl")) {
     player.src = url; player.play().catch(function() {});
   } else { playerInfo.textContent = "Browser haisupport HLS. Tumia Chrome."; }
+}
+
+async function downloadCurrent() {
+  if (!currentId) return;
+  const url = buildHlsUrl();
+  const info = document.getElementById("downloadInfo");
+  if (info) info.textContent = "Inaandaa download...";
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = (currentTitle || "movie") + ".m3u8";
+  a.target = "_blank";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  if (info) info.textContent = "Download imeanza. Kama ni .m3u8, icheze na VLC / MX Player.";
 }
 
 async function openDetail(id, type, title) {
@@ -178,5 +200,6 @@ function setEpisode(n) { if (episodeSelect) episodeSelect.value = String(n); pla
 window.openDetail = openDetail;
 window.setEpisode = setEpisode;
 window.playCurrent = playCurrent;
+window.downloadCurrent = downloadCurrent;
 document.addEventListener("DOMContentLoaded", init);
 if (document.readyState !== "loading") init();
