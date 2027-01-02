@@ -29,7 +29,6 @@
   <input id="searchInput" placeholder="Search movie / series...">
   <button id="searchBtn">Search</button>
 </header>
-
 <div id="playerWrap">
   <h2 id="playerTitle"></h2>
   <video id="player" controls playsinline></video>
@@ -37,9 +36,9 @@
   <div class="controls">
     <label>Quality:</label>
     <select id="quality">
-      <option value="360">360p</option>
+      <option value="360" selected>360p</option>
       <option value="480">480p</option>
-      <option value="720" selected>720p</option>
+      <option value="720">720p</option>
     </select>
     <div id="tvControls" style="display:none;gap:8px">
       <label>Season:</label>
@@ -51,9 +50,7 @@
   </div>
   <div id="episodeWrap"></div>
 </div>
-
 <div id="grid"></div>
-
 <script src="app.js"></script>
 </body>
 </html>
