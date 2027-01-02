@@ -1,4 +1,4 @@
-// api/[...path].js - Proxy ya BERA - HEADER PEKEE
+// api/[...path].js - Proxy ya BERA - JSON + HLS
 export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
@@ -7,19 +7,14 @@ export default async function handler(req, res) {
 
   const BASE = "https://api.beratech.loc.cc";
   const API_KEY = (process.env.BERA_API_KEY || "").trim();
-
-  if (!API_KEY) {
-    return res.status(500).json({ success: false, error: "BERA_API_KEY missing" });
-  }
+  if (!API_KEY) return res.status(500).json({ success: false, error: "BERA_API_KEY missing" });
 
   let parts = Array.isArray(req.query.path) ? req.query.path : [req.query.path].filter(Boolean);
   if (parts[0] === "bera") parts = parts.slice(1);
-
   let path = parts.join("/");
   if (!path || path === "movies") path = "movies/list";
 
   const url = new URL(`${BASE}/api/${path}`);
-
   for (const [k, v] of Object.entries(req.query)) {
     if (k === "path") continue;
     if (["key", "apikey", "api_key", "apiKey", "debug"].includes(k)) continue;
@@ -28,10 +23,11 @@ export default async function handler(req, res) {
 
   try {
     const r = await fetch(url.toString(), {
-      headers: { "x-api-key": API_KEY, "Accept": "application/json" },
+      headers: { "x-api-key": API_KEY, "User-Agent": "YobihMovies/1.0", "Accept": "*/*" },
     });
     const text = await r.text();
-    res.setHeader("Content-Type", "application/json");
+    const ct = r.headers.get("content-type") || "application/json";
+    res.setHeader("Content-Type", ct);
     return res.status(r.status).send(text);
   } catch (e) {
     return res.status(500).json({ success: false, error: e.message });
