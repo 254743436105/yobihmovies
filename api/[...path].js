@@ -1,52 +1,40 @@
-// Single Vercel serverless function for the whole backend.
-// Vercel Hobby allows max 12 functions per deployment, so all routes
-// (/api/auth/login, /api/admin/overview, /api/proxy, ...) are dispatched
-// here to handlers in lib/handlers/. URLs are unchanged for the frontend.
-import claims from "../lib/handlers/claims.js";
-import creators from "../lib/handlers/creators.js";
-import proxy from "../lib/handlers/proxy.js";
-import settings from "../lib/handlers/settings.js";
-import adminAction from "../lib/handlers/admin-action.js";
-import adminKeyStatus from "../lib/handlers/admin-key-status.js";
-import adminLogin from "../lib/handlers/admin-login.js";
-import adminLogout from "../lib/handlers/admin-logout.js";
-import adminOverview from "../lib/handlers/admin-overview.js";
-import authLogin from "../lib/handlers/auth-login.js";
-import authLogout from "../lib/handlers/auth-logout.js";
-import authMe from "../lib/handlers/auth-me.js";
-import authRegister from "../lib/handlers/auth-register.js";
-import { fail } from "../lib/http.js";
-
-const ROUTES = {
-  "claims": claims,
-  "creators": creators,
-  "proxy": proxy,
-  "settings": settings,
-  "admin/action": adminAction,
-  "admin/key-status": adminKeyStatus,
-  "admin/login": adminLogin,
-  "admin/logout": adminLogout,
-  "admin/overview": adminOverview,
-  "auth/login": authLogin,
-  "auth/logout": authLogout,
-  "auth/me": authMe,
-  "auth/register": authRegister,
-};
-
+// api/[...path].js - COMPLETE
 export default async function handler(req, res) {
-  // Two-segment routes (/api/auth/me, /api/admin/overview) arrive via the
-  // vercel.json rewrite as ?route=auth/me, because a plain Vercel
-  // [...path] function only matches ONE segment. Prefer that.
-  let route = String(req.query?.route || "");
-  if (!route) {
-    const parts = req.query?.path;
-    route = Array.isArray(parts) ? parts.join("/") : String(parts || "");
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, x-api-key");
+  if (req.method === "OPTIONS") return res.status(200).end();
+
+  const BASE = "https://api.beratech.loc.cc";
+  const API_KEY = (process.env.BERA_API_KEY || "").trim();
+  if (!API_KEY) return res.status(500).json({ success: false, error: "BERA_API_KEY missing" });
+
+  let parts = Array.isArray(req.query.path) ? req.query.path : [req.query.path].filter(Boolean);
+  if (parts[0] === "bera") parts = parts.slice(1);
+  let path = parts.join("/");
+  if (!path || path === "movies") path = "movies/list";
+
+  const url = new URL(`${BASE}/api/${path}`);
+  for (const [k, v] of Object.entries(req.query)) {
+    if (k === "path") continue;
+    if (["key", "apikey", "api_key", "apiKey", "debug"].includes(k)) continue;
+    if (v !== undefined && v !== null && v !== "") url.searchParams.set(k, String(v));
   }
-  route = decodeURIComponent(route).replace(/^\/+|\/+$/g, "");
-  if (!route) { // fallback if the platform does not fill req.query
-    try { route = new URL(req.url, "http://x").pathname.replace(/^\/api\//, ""); } catch {}
+  if (path.includes("hls")) {
+    url.searchParams.set("api_key", API_KEY);
+    url.searchParams.set("apiKey", API_KEY);
   }
-  const fn = ROUTES[route];
-  if (!fn) return fail(res, 404, "Not found.");
-  return fn(req, res);
+
+  try {
+    const r = await fetch(url.toString(), {
+      headers: { "x-api-key": API_KEY, "User-Agent": "YobihMovies/1.0", "Accept": "*/*" },
+      redirect: "follow",
+    });
+    const buf = Buffer.from(await r.arrayBuffer());
+    res.setHeader("Content-Type", r.headers.get("content-type") || "application/json");
+    res.setHeader("Cache-Control", "no-cache");
+    return res.status(r.status).send(buf);
+  } catch (e) {
+    return res.status(500).json({ success: false, error: e.message });
+  }
 }
