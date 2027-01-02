@@ -1,4 +1,4 @@
-// app.js - Bera Movies - FIX: play inasoma JSON, poster/title zote
+// app.js - Bera Movies - FIX ID: tmdbId kwanza
 const grid = document.getElementById("grid");
 const searchInput = document.getElementById("searchInput");
 const searchBtn = document.getElementById("searchBtn");
@@ -29,8 +29,9 @@ function findVal(obj, keys) {
   return "";
 }
 
+// MUHIMU: tmdbId KWANZA, ndio Bera inayotaka kwa detail/play
 function getId(item) {
-  return findVal(item, ["subjectId", "id", "tmdbId", "tmdb_id", "movieId", "detailId"]) || "";
+  return findVal(item, ["tmdbId", "tmdb_id", "tmdb", "subjectId", "id", "movieId", "detailId"]) || "";
 }
 function getType(item) {
   const t = String(findVal(item, ["mediaType", "media_type", "type", "kind"]) || "movie").toLowerCase();
@@ -61,7 +62,7 @@ function getList(data) {
 
 function render(list) {
   if (!list || !list.length) { grid.innerHTML = "<p>Hakuna matokeo.</p>"; return; }
-  if (debugEl) debugEl.textContent = "SAMPLE: " + JSON.stringify(list[0]).slice(0, 500);
+  if (debugEl) debugEl.textContent = "SAMPLE: " + JSON.stringify(list[0]).slice(0, 800);
   grid.innerHTML = list.map((item) => {
     const id = getId(item);
     const type = getType(item);
@@ -112,7 +113,11 @@ async function playUrl(urlPath, label) {
   const raw = await r.text();
   let data = null;
   try { data = JSON.parse(raw); } catch {}
-  if (debugEl) debugEl.textContent = "PLAY RAW: " + raw.slice(0, 800);
+  if (debugEl) debugEl.textContent = "PLAY RAW (" + urlPath + "): " + raw.slice(0, 800);
+  if (raw.includes("NOT_FOUND") || raw.includes("could not be found")) {
+    playerInfo.textContent = "Play ya kwanza imekataa, najaribu njia nyingine...";
+    return;
+  }
   let videoUrl = data ? extractVideoUrl(data, raw) : "";
   if (!videoUrl) videoUrl = urlPath;
   player.src = videoUrl;
