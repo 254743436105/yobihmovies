@@ -1,4 +1,4 @@
-// api/[...path].js - Proxy ya BERA - JSON + HLS - api_key kwenye URL pia
+// api/[...path].js - COMPLETE - Proxy BERA JSON + HLS
 export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
@@ -20,8 +20,6 @@ export default async function handler(req, res) {
     if (["key", "apikey", "api_key", "apiKey", "debug"].includes(k)) continue;
     if (v !== undefined && v !== null && v !== "") url.searchParams.set(k, String(v));
   }
-
-  // MUHIMU kwa HLS: Bera inataka api_key kwenye URL pia
   if (path.includes("hls")) {
     url.searchParams.set("api_key", API_KEY);
     url.searchParams.set("apiKey", API_KEY);
@@ -30,11 +28,13 @@ export default async function handler(req, res) {
   try {
     const r = await fetch(url.toString(), {
       headers: { "x-api-key": API_KEY, "User-Agent": "YobihMovies/1.0", "Accept": "*/*" },
+      redirect: "follow",
     });
-    const text = await r.text();
+    const buf = Buffer.from(await r.arrayBuffer());
     const ct = r.headers.get("content-type") || "application/json";
     res.setHeader("Content-Type", ct);
-    return res.status(r.status).send(text);
+    res.setHeader("Cache-Control", "no-cache");
+    return res.status(r.status).send(buf);
   } catch (e) {
     return res.status(500).json({ success: false, error: e.message });
   }
