@@ -1,4 +1,4 @@
-// app.js - COMPLETE - YobihMovies
+// app.js - COMPLETE - YobihMovies - FINAL
 let grid, searchInput, searchBtn, playerWrap, player, playerTitle, playerInfo, episodeWrap, qualitySelect, seasonSelect, episodeSelect, playBtn;
 let currentId = "", currentType = "movie", currentTitle = "", hls = null;
 
@@ -20,8 +20,12 @@ function init() {
   if (qualitySelect) qualitySelect.addEventListener("change", playCurrent);
   if (seasonSelect) seasonSelect.addEventListener("change", playCurrent);
   if (episodeSelect) episodeSelect.addEventListener("change", playCurrent);
-  if (searchBtn) searchBtn.addEventListener("click", doSearch);
-  if (searchInput) searchInput.addEventListener("keydown", function(e) { if (e.key === "Enter") doSearch(); });
+  if (searchBtn) searchBtn.addEventListener("click", function(e) { if (e) e.preventDefault(); doSearch(); });
+  if (searchInput) {
+    searchInput.addEventListener("keydown", function(e) { if (e.key === "Enter") { e.preventDefault(); doSearch(); } });
+    const form = searchInput.closest("form");
+    if (form) form.addEventListener("submit", function(e) { e.preventDefault(); doSearch(); });
+  }
   loadHome();
 }
 
@@ -94,23 +98,20 @@ async function doSearch() {
   if (!q) return loadHome();
   grid.innerHTML = "<p>Searching '" + q + "'...</p>";
   try {
+    const d = await api("movies/search?query=" + encodeURIComponent(q) + "&page=1");
+    let list = getList(d);
+    let filtered = list.filter(function(it) { return getTitle(it).toLowerCase().includes(q); });
+    if (filtered.length) { render(filtered); return; }
     let all = [];
     for (let p = 1; p <= 5; p++) {
       const d1 = await api("movies/list?kind=popular&page=" + p);
       all = all.concat(getList(d1));
-      const d2 = await api("movies/list?kind=trending&page=" + p);
-      all = all.concat(getList(d2));
     }
     const seen = new Set();
     all = all.filter(function(it) { const id = getId(it); if (seen.has(id)) return false; seen.add(id); return true; });
-    const filtered = all.filter(function(it) { return getTitle(it).toLowerCase().includes(q); });
+    filtered = all.filter(function(it) { return getTitle(it).toLowerCase().includes(q); });
     if (filtered.length) render(filtered);
-    else {
-      const d = await api("movies/search?query=" + encodeURIComponent(q));
-      const list = getList(d);
-      if (list.length) render(list);
-      else grid.innerHTML = "<p>Hakuna matokeo ya: " + q + " (umejaribu katika " + all.length + " movies)</p>";
-    }
+    else grid.innerHTML = "<p>Hakuna matokeo ya: " + q + "</p>";
   } catch (e) { grid.innerHTML = "<p>Search error: " + e.message + "</p>"; }
 }
 
