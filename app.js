@@ -1,4 +1,4 @@
-// app.js - COMPLETE - Bera HLS + Title kutoka card
+// app.js - COMPLETE - HLS inatumia subjectId kutoka Detail
 const grid = document.getElementById("grid");
 const searchInput = document.getElementById("searchInput");
 const searchBtn = document.getElementById("searchBtn");
@@ -105,12 +105,11 @@ async function playCurrent() {
   playerTitle.textContent = currentTitle || "Playing...";
   playerInfo.textContent = "Loading HLS: " + url;
   if (hls) { hls.destroy(); hls = null; }
-  // Kwanza angalia Bera imerudisha nini - kama sio #EXTM3U, onyesha error halisi
   try {
     const check = await fetch(url);
     const txt = await check.text();
     if (!txt.trim().startsWith("#EXTM3U")) {
-      playerInfo.textContent = "Bera imerudisha (status " + check.status + "): " + txt.slice(0, 300);
+      playerInfo.textContent = "Bera 404 - ID hii haina HLS: " + currentId + " | " + txt.slice(0, 120);
       return;
     }
   } catch (e) {
@@ -137,13 +136,20 @@ async function openDetail(id, type, title) {
   currentType = type;
   currentTitle = title || "";
   playerTitle.textContent = currentTitle;
-  playerInfo.textContent = "Loading...";
+  playerInfo.textContent = "Loading detail... ID: " + id;
   episodeWrap.innerHTML = "";
   playerWrap.style.display = "block";
   window.scrollTo({ top: 0, behavior: "smooth" });
+
   if (type === "tv") {
     document.getElementById("tvControls").style.display = "flex";
     const data = await api(`movies/tv/${id}`);
+    // MUHIMU: Kama detail inarudisha subjectId tofauti, tumia hiyo kwa HLS
+    const realId = findVal(data, ["subjectId", "id"]);
+    if (realId && String(realId) !== String(id)) {
+      playerInfo.textContent = "Detail ID tofauti: " + id + " -> " + realId;
+      currentId = String(realId);
+    }
     const d = getDesc(data);
     if (d) playerInfo.textContent = d.slice(0, 300);
     const season = await api(`movies/tv/${id}/season/1`);
@@ -158,6 +164,11 @@ async function openDetail(id, type, title) {
   } else {
     document.getElementById("tvControls").style.display = "none";
     const data = await api(`movies/movie/${id}`);
+    const realId = findVal(data, ["subjectId", "id"]);
+    if (realId && String(realId) !== String(id)) {
+      playerInfo.textContent = "Detail ID tofauti: " + id + " -> " + realId;
+      currentId = String(realId);
+    }
     const d = getDesc(data);
     if (d) playerInfo.textContent = d.slice(0, 300);
     playCurrent();
